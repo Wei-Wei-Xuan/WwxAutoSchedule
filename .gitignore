@@ -27,6 +27,10 @@ __pycache__/
 venv/
 env/
 
+# ===== 本地个人指令层（DSH 会追加加载，不进仓库）=====
+AGENTS.local.md
+CLAUDE.local.md
+
 # ===== 编辑器 / 系统 =====
 .vscode/
 .idea/

@@ -1,9 +1,32 @@
 # Wwx 自动课表 · 项目地图
 
-> 最后核对：2026-11-22 ｜ 依据：README(global).md、PPTX、about.html、磁盘清单、git 行数统计
+> 最后核对：2026-11-22 ｜ 依据：`README.md`、`archive/presentation/` 内的 PPTX、`Schedule7.5/about.html`、磁盘清单、git 行数统计
 > 标记：✅ 已核对源码或元数据 ｜ ⚠️ 文档声称但未验证 ｜ ❌ 已确认有误
 
 ---
+
+## 0. 工作区布局（2026-11-22 重构后）
+
+```
+课表项目/
+├── AGENTS.md              # 新会话唯一入口（必读，薄）
+├── README.md              # 项目总览（原 README(global).md）
+├── _docs/                 # 规范与记录
+│   ├── PROJECT_MAP.md     # 本文件
+│   ├── WORKFLOW.md        # 工作流细则
+│   ├── DECISIONS.md       # 已定决策
+│   ├── TODO.md            # 任务队列
+│   ├── design/            # 网络模块设计与历史说明
+│   └── assets/            # 文档配图
+├── Schedule7.5/           # 主程序源码（唯一可改代码区）
+├── packaging/             # Inno Setup 脚本与许可/说明文本
+├── tests/                 # 手工测试脚本
+├── sandbox/               # 无关 HTML 小游戏（只读）
+└── archive/               # 历史归档（只读）
+    ├── v5.8/              # 5.8 源码×2、旧壁纸、设计文档
+    ├── network-prototype/ # net_all2.0.py（非基线）
+    └── presentation/      # 分享用 PPTX
+```
 
 ## 1. 一句话
 
@@ -16,7 +39,8 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | 当前版本 | v7.5（正式发布） |
 | Schedule7.5 代码量 | **15,655 行 / 44 个 py**（不含 `__init__.py`） |
 | 全工作区 py | 27,119 行 / 54 文件（含 5.8 旧版与网络测试版） |
-| 仓库规模 | 165 个文件，约 160 MB（已剔除 212 MB 的旧 exe） |
+| 仓库规模 | 165 个跟踪文件，约 160 MB（212 MB 的旧 exe 存于 `archive/v5.8/` 但未入库） |
+| 基线标签 | `v7.5-baseline`（重构前完整状态），当前 HEAD 见 `git log` |
 | 用户数据目录 | `%APPDATA%\WwxAutoSchedule\` |
 | 打包链 | Nuitka standalone（**必须全英文路径**）→ Inno Setup `Setup.iss` |
 | 通信端口 | UDP 12345 / TCP 12346 / HTTP 12347 |

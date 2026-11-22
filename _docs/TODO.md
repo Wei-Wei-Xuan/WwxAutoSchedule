@@ -1,38 +1,79 @@
 # 待办（TODO）
 
-> 规则：一次只推进一项；完成的移到「已完成」并附 commit。
+> 规则：一次只推进一项。完成的移到「已完成」并附 commit。
+> **每次开新会话，我先读这里。**
 
 ---
 
 ## 进行中
 
-- [ ] **T1 网络模块对照表**（只读，不改代码）
-  - 读 `network/protocol.py`(115 行) + `network/network_manager.py`(188 行)
-  - 产出：消息类型 × 收发方 × 端口 × 触发条件；与 README 第 6 章的差异
-  - 验收：一张表 + 一份差异清单，无代码改动
+（空 —— 本轮只做工作区与规范建设，未开始编码任务）
 
-## 下一步
+## 下一轮从这里开始
 
-- [ ] **T2 局域网通信模块更新**（范围待 T1 结果确定）
-  - 前置：T1 完成，明确要改哪几条消息 / 哪个服务
-- [ ] **T3 壁纸可视化配置器 v0.1**（独立工具）
-  - 前置：先对齐 `core/wallpaper_engine.py` 的 7 个 `style.json` 字段渲染口径
-  - 验收：改参数 → 实时预览 → 导出 style.json → 丢进 `Resource\wallpaper_styles\<新风格>\` 后主程序能识别
-  - 不做：不改主程序代码
+### T4 · 局域网通信模块优化 ★优先级 1
 
-## 待确认（不排期）
+**阶段 1：调研（先不写代码，产出一张选型表）**
 
-- [ ] `core/file_utils.py` 是否死代码（无 `.pyc`，疑似从未 import）
-- [ ] `ui/dialogs/swap_with_day_dialog.py` 是否已接入（无 `.pyc`）
+在 GitHub 上找 Python 局域网通信的成熟实现，按下面四个维度对比：
+
+| 维度 | 现状（v7.5） | 待调研方向 |
+|---|---|---|
+| 设备发现 | 手写 UDP 广播 + 5s 心跳 | `zeroconf`（mDNS/DNS-SD）、多网卡枚举（`netifaces`）、广播风暴抑制 |
+| 消息层 | 手写 TCP 长度前缀协议（`protocol.py`，21 种消息） | `python-socketio`、ZeroMQ、WebSocket、asyncio 方案 |
+| 可靠性 | ACK + 10s 超时重发 3 次（广播） | 序列号去重、有序投递、断线重连、离线队列上限 |
+| 文件传输 | 本地 HTTP 服务（12347） | 断点续传、分块校验、限速 |
+
+**产出**：`_docs/design/T4-调研-局域网选型.md`
+- 候选项目 × 许可证 × 可移植性 × 风险
+- 明确"哪些能直接搬、哪些只能抄思路"
+- **不含任何代码改动**
+
+**参考资料（已归档）**：
+- `_docs/design/网络模块融入主程序指导方案.txt`
+- `_docs/design/网络模块测试说明.txt`
+- `archive/network-prototype/net_all2.0.py`（3,295 行独立测试版，仅参考）
+- 现行代码：`Schedule7.5/network/`（protocol 115 / network_manager 188 / broadcast 389 / message 315 / file 234 / client_manager 274 行）
+
+**许可证红线**：只允许 MIT / Apache-2.0 / BSD；**禁止 GPL / AGPL**。
+
+---
+
+### T5 · 自动更新模块优化 ★优先级 2（与 T4 同重量）
+
+**阶段 1：调研**
+- 候选：`python-tuf` / `tufup`（TUF 可信更新框架）、Sparkle 的 appcast 理念、`zsync`/`bsdiff`（增量）、`requests` 断点续传
+- 目标形态：全量 ZIP（保底） + 增量/断点续传（加速） + 失败回滚（已具备）
+- 现有实现：`Schedule7.5/update/updater.py`（684 行），已具备 SHA-256 校验、临时文件原子重命名、备份 2 份、蓝绿替换
+
+**产出**：`_docs/design/T5-调研-自动更新选型.md`
+
+**特别提醒**：`updater.py` 是唯一能把程序改坏的单点，任何改动都必须先有回滚方案。
+
+---
+
+## 小需求（排队）
+
+- [ ] **T3 壁纸可视化配置器**（独立工具，导出 `style.json`）
+  - 前置：对齐 `core/wallpaper_engine.py` 的 7 个字段渲染口径
+  - 验收：调参 → 实时预览 → 导出 → 丢进 `Resource/wallpaper_styles/<新风格>/` 后主程序识别
+
+## 待确认
+
+- [ ] `core/file_utils.py`(29 行) 是否死代码（无 `.pyc`，疑似从未 import）
+- [ ] `ui/dialogs/swap_with_day_dialog.py`(183 行) 是否已接入（无 `.pyc`）
 - [ ] README 缺 v6.2 / v6.5；多分辨率适配是 v5.1 还是 v5.6（三处矛盾）
 - [ ] `protocol.py` 消息类型实际数量（README 称 21 种）
 - [ ] `nuitka-crash-report.xml`(578 KB) 的崩溃原因
-- [ ] 管理员密钥硬编码（`2025010797@wwx`）是否要改为可配置
+- [ ] 管理员密钥硬编码（`2025010797@wwx`）是否改为可配置
 - [ ] `update/manifest_builder.py`(106 行) 已废弃，是否删除
+- [ ] `packaging/Setup.iss` 用绝对路径 `D:\Schedule7.5`，是否改为相对路径
 
 ---
 
 ## 已完成
 
-- [x] 2026-11-22 · git 基线 `85311d6`：165 文件入库，忽略 exe/安装包/构建产物
-- [x] 2026-11-22 · `_docs/` 三件套建立（PROJECT_MAP / DECISIONS / TODO）
+- [x] 2026-11-22 · git 基线 `85311d6`
+- [x] 2026-11-22 · `_docs/` 三件套
+- [x] 2026-11-22 · 工作区分类归档 `a0ddfa1`（67 项全部识别为重命名）
+- [x] 2026-11-22 · `AGENTS.md` + `_docs/WORKFLOW.md` 规范体系
