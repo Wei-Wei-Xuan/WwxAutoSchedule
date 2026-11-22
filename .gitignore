@@ -1,0 +1,46 @@
+# ===== 构建产物（Nuitka / 打包）=====
+build_nuitka/
+main.dist/
+main.build/
+*.build/
+*.onefile-build/
+nuitka-crash-report.xml
+
+# ===== 可执行文件与安装包（体积大，非源码）=====
+*.exe
+*.msi
+*.zip
+*.7z
+*.rar
+
+# ===== Python 缓存 =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ===== 虚拟环境 =====
+.venv/
+venv/
+env/
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ===== 运行期产物 =====
+*.log
+logs/
+_snapshots/
+
+# ===== 临时文件 =====
+_tmp_*
+*.tmp
+~$*

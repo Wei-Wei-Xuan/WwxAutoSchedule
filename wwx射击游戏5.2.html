@@ -1,0 +1,2572 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>僵尸射击 - 触屏手机版</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: #1a2a1a;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+            touch-action: none;
+            position: fixed;
+            width: 100%;
+            height: 100%;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            cursor: crosshair;
+        }
+
+        /* ===== 顶部 HUD ===== */
+        #hud {
+            position: fixed;
+            top: 8px;
+            left: 8px;
+            right: 8px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            color: #fff;
+            font-size: 13px;
+            text-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+            z-index: 100;
+            pointer-events: none;
+            gap: 4px 8px;
+        }
+
+        #hud>span {
+            background: rgba(0, 0, 0, 0.55);
+            padding: 2px 10px;
+            border-radius: 12px;
+            backdrop-filter: blur(4px);
+            font-weight: bold;
+            font-size: 13px;
+            white-space: nowrap;
+        }
+
+        #hud .hp {
+            color: #ff5555;
+        }
+
+        #hud .score {
+            color: #ffdd44;
+        }
+
+        #hud .znum {
+            color: #88ff88;
+        }
+
+        #hud .time {
+            color: #aaccff;
+        }
+
+        #hud .weapon {
+            color: #ffdd00;
+        }
+
+        #hud .mode {
+            font-size: 11px;
+        }
+
+        /* ===== 底部控制栏 ===== */
+        #controls {
+            position: fixed;
+            bottom: 12px;
+            left: 0;
+            right: 0;
+            display: flex;
+            justify-content: center;
+            gap: 6px;
+            padding: 0 8px;
+            z-index: 200;
+            pointer-events: none;
+            flex-wrap: wrap;
+        }
+
+        #controls .btn-group {
+            display: flex;
+            gap: 5px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 4px 8px;
+            border-radius: 30px;
+            backdrop-filter: blur(6px);
+            pointer-events: auto;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        #controls button {
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            color: #fff;
+            font-size: 13px;
+            font-weight: bold;
+            padding: 6px 12px;
+            border-radius: 20px;
+            min-width: 44px;
+            min-height: 40px;
+            touch-action: manipulation;
+            cursor: pointer;
+            transition: all 0.15s;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+            text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+            letter-spacing: 0.3px;
+            flex-shrink: 0;
+        }
+
+        #controls button:active {
+            transform: scale(0.92);
+            background: rgba(255, 255, 255, 0.3);
+        }
+
+        #controls button.active {
+            background: rgba(255, 200, 50, 0.35);
+            border-color: #ffcc44;
+            box-shadow: 0 0 20px rgba(255, 200, 50, 0.3);
+        }
+
+        #controls button.weapon-btn {
+            font-size: 11px;
+            padding: 4px 8px;
+            min-width: 36px;
+            min-height: 34px;
+        }
+
+        #controls button.weapon-btn.active-wp {
+            background: rgba(255, 200, 50, 0.5);
+            border-color: #ffdd00;
+            box-shadow: 0 0 25px rgba(255, 200, 50, 0.4);
+        }
+
+        #controls .btn-group-label {
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 10px;
+            display: flex;
+            align-items: center;
+            padding: 0 4px;
+            letter-spacing: 1px;
+        }
+
+        /* ===== 虚拟摇杆容器 (透明触摸层) ===== */
+        #joystick-area {
+            position: fixed;
+            bottom: 90px;
+            left: 20px;
+            width: 140px;
+            height: 140px;
+            border-radius: 50%;
+            z-index: 150;
+            pointer-events: auto;
+            touch-action: none;
+            /* 半透明背景只作为视觉提示，实际触摸区域更大 */
+            background: rgba(255, 255, 255, 0.06);
+            border: 2px solid rgba(255, 255, 255, 0.10);
+            box-shadow: 0 0 40px rgba(0, 0, 0, 0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        #joystick-area .inner {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.05) 70%);
+            border: 2px solid rgba(255, 255, 255, 0.15);
+            transition: transform 0.05s;
+            pointer-events: none;
+            box-shadow: inset 0 0 30px rgba(255, 255, 255, 0.05);
+        }
+
+        #joystick-area .inner.active {
+            transform: scale(1.2);
+            background: radial-gradient(circle, rgba(255, 255, 255, 0.4) 0%, rgba(255, 200, 50, 0.15) 70%);
+            border-color: rgba(255, 200, 50, 0.4);
+        }
+
+        #joystick-area .label {
+            position: absolute;
+            bottom: -24px;
+            color: rgba(255, 255, 255, 0.3);
+            font-size: 10px;
+            letter-spacing: 1px;
+            text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+        }
+
+        /* ===== 右侧触摸射击提示 ===== */
+        #shoot-hint {
+            position: fixed;
+            bottom: 100px;
+            right: 24px;
+            color: rgba(255, 255, 255, 0.2);
+            font-size: 12px;
+            z-index: 120;
+            pointer-events: none;
+            text-align: right;
+            text-shadow: 0 1px 12px rgba(0, 0, 0, 0.9);
+            letter-spacing: 1px;
+            line-height: 1.6;
+        }
+
+        #shoot-hint .dot {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: rgba(255, 80, 80, 0.4);
+            border: 1px solid rgba(255, 80, 80, 0.2);
+            margin-right: 6px;
+            vertical-align: middle;
+            animation: pulse-dot 1.2s ease-in-out infinite;
+        }
+
+        @keyframes pulse-dot {
+
+            0%,
+            100% {
+                opacity: 0.3;
+                transform: scale(0.8);
+            }
+
+            50% {
+                opacity: 1;
+                transform: scale(1.2);
+            }
+        }
+
+        /* ===== 响应式调整 ===== */
+        @media (max-width: 480px) {
+            #hud {
+                font-size: 11px;
+                top: 4px;
+                left: 4px;
+                right: 4px;
+                gap: 2px 4px;
+            }
+
+            #hud>span {
+                padding: 1px 6px;
+                font-size: 10px;
+            }
+
+            #controls button {
+                font-size: 10px;
+                padding: 4px 8px;
+                min-width: 32px;
+                min-height: 30px;
+            }
+
+            #controls button.weapon-btn {
+                font-size: 9px;
+                padding: 3px 5px;
+                min-width: 28px;
+                min-height: 26px;
+            }
+
+            #joystick-area {
+                width: 100px;
+                height: 100px;
+                bottom: 72px;
+                left: 12px;
+            }
+
+            #joystick-area .inner {
+                width: 36px;
+                height: 36px;
+            }
+
+            #shoot-hint {
+                font-size: 10px;
+                bottom: 80px;
+                right: 12px;
+            }
+
+            #shoot-hint .dot {
+                width: 8px;
+                height: 8px;
+            }
+
+            #controls .btn-group {
+                padding: 3px 5px;
+                gap: 3px;
+            }
+        }
+
+        @media (max-width: 380px) {
+            #controls button {
+                font-size: 8px;
+                padding: 2px 5px;
+                min-width: 24px;
+                min-height: 22px;
+                border-radius: 12px;
+            }
+
+            #controls button.weapon-btn {
+                font-size: 7px;
+                padding: 2px 4px;
+                min-width: 20px;
+                min-height: 20px;
+            }
+
+            #joystick-area {
+                width: 72px;
+                height: 72px;
+                bottom: 60px;
+                left: 8px;
+            }
+
+            #joystick-area .inner {
+                width: 28px;
+                height: 28px;
+            }
+        }
+
+        /* 防止滚动 */
+        ::-webkit-scrollbar {
+            display: none;
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- ===== HUD ===== -->
+    <div id="hud">
+        <span class="score">💀 <span id="score">0</span></span>
+        <span class="znum">🧟 <span id="znum">0</span></span>
+        <span class="hp">❤️ <span id="hp">100</span></span>
+        <span class="weapon">🔫 <span id="weaponName">霰弹枪</span></span>
+        <span class="time">🌤 <span id="timeName">正午</span></span>
+        <span class="mode" id="modeDisplay">🎮 手动</span>
+    </div>
+
+    <!-- ===== 摇杆 ===== -->
+    <div id="joystick-area" touch-action="none">
+        <div class="inner" id="joystick-knob"></div>
+        <div class="label">◀ 移动</div>
+    </div>
+
+    <!-- ===== 射击提示 ===== -->
+    <div id="shoot-hint">
+        <span class="dot"></span> 触摸右侧射击
+    </div>
+
+    <!-- ===== 底部控制栏 ===== -->
+    <div id="controls">
+        <!-- 武器 -->
+        <div class="btn-group">
+            <span class="btn-group-label">⚔️</span>
+            <button class="weapon-btn active-wp" data-wp="0">🔫霰</button>
+            <button class="weapon-btn" data-wp="1">🔫步</button>
+            <button class="weapon-btn" data-wp="2">🔫重</button>
+            <button class="weapon-btn" data-wp="3">🎯狙</button>
+            <button class="weapon-btn" data-wp="4">💥榴</button>
+        </div>
+        <!-- 模式 -->
+        <div class="btn-group">
+            <span class="btn-group-label">🎮</span>
+            <button id="btnAuto">🤖 自动</button>
+            <button id="btnKill">💀 击杀</button>
+            <button id="btnShow">🎭 表演</button>
+            <button id="btnCmd">👹 指挥</button>
+        </div>
+    </div>
+
+    <!-- ===== Canvas ===== -->
+    <canvas id="c"></canvas>
+
+    <script>
+        // ============================================================
+        //  1. CANVAS 初始化
+        // ============================================================
+        var canvas = document.getElementById("c");
+        var ctx = canvas.getContext("2d");
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        resize();
+        window.addEventListener("resize", resize);
+
+        // ============================================================
+        //  2. DOM 引用
+        // ============================================================
+        var scoreDom = document.getElementById("score");
+        var znumDom = document.getElementById("znum");
+        var hpDom = document.getElementById("hp");
+        var weaponNameDom = document.getElementById("weaponName");
+        var timeNameDom = document.getElementById("timeName");
+        var modeDisplay = document.getElementById("modeDisplay");
+
+        // ============================================================
+        //  3. 游戏状态 (保留原版)
+        // ============================================================
+        var keys = {};
+        var mouseX = canvas.width / 2;
+        var mouseY = canvas.height / 2;
+        var realMouseX = canvas.width / 2;
+        var realMouseY = canvas.height / 2;
+        var mouseDown = false;
+
+        var autoMode = false;
+        var killMode = false;
+        var showMode = false;
+        var commanderMode = false;
+        var selectedCard = 0;
+
+        var commanderCards = [
+            { name: "狂奔尸群", count: 3, color: "#aaff00", size: 15, hp: 15, speed: 4.5, dmg: 0.5, type: "swarm" },
+            { name: "巨无霸", count: 1, color: "#550000", size: 48, hp: 200, speed: 1.2, dmg: 2.5, type: "tank" },
+            { name: "自爆毒蛛", count: 1, color: "#aa00ff", size: 22, hp: 30, speed: 2.8, dmg: 0, type: "bomber" },
+            { name: "潜行猎手", count: 1, color: "#00ffff", size: 20, hp: 45, speed: 3.2, dmg: 3.5, type: "stalker" },
+            { name: "蜂巢母体", count: 1, color: "#ffff00", size: 35, hp: 100, speed: 0.8, dmg: 0, type: "hive" }
+        ];
+
+        var autoMoveAngle = 0;
+        var autoMoveTimer = 0;
+        var autoWeaponTimer = 0;
+        var showAngle = 0;
+        var showSpinSpeed = 0.08;
+        var showSpinTimer = 0;
+
+        // ============================================================
+        //  4. 武器配置
+        // ============================================================
+        var weapons = [
+            { name: "霰弹枪", num: 24, spread: Math.PI / 2.1, speed: 16, dmg: 1, delay: 350, size: 6, color: "#ffdd00" },
+            { name: "突击步枪", num: 1, spread: Math.PI / 40, speed: 22, dmg: 1, delay: 80, size: 4, color: "#00eeff" },
+            { name: "重机枪", num: 1, spread: Math.PI / 22, speed: 18, dmg: 0.5, delay: 22, size: 5, color: "#ff8800" },
+            {
+                name: "狙击枪", num: 1, spread: 0, speed: 38, dmg: 10, delay: 800, size: 9, color: "#ffffff", kb: 18,
+                sniper: true
+            },
+            {
+                name: "榴弹发射器", num: 1, spread: Math.PI / 30, speed: 14, dmg: 5, delay: 600, size: 11, color: "#ff3322",
+                grenade: true, radius: 400
+            }
+        ];
+        var curWp = 0;
+        var lastShot = 0;
+
+        function selWeapon(i) {
+            curWp = i;
+            weaponNameDom.innerText = weapons[i].name;
+            // 高亮按钮
+            document.querySelectorAll('.weapon-btn').forEach((el, idx) => {
+                el.classList.toggle('active-wp', idx === i);
+            });
+        }
+
+        function getWp() { return weapons[curWp]; }
+
+        function getDelay() {
+            var d = getWp().delay;
+            return killMode ? d * 0.25 : d;
+        }
+
+        // ============================================================
+        //  5. 游戏变量 (原版)
+        // ============================================================
+        var score = 0;
+        var playerHP = 100;
+        var PSPEED = 4.8;
+        var camera = { x: 0, y: 0 };
+        var player = { x: 0, y: 0, size: 24, angle: 0, walkCycle: 0 };
+        var zombies = [];
+        var bullets = [];
+        var particles = [];
+        var grenades = [];
+        var meteors = [];
+        var obstacles = [];
+        var explosions = [];
+        var timeOfDay = 0.5;
+        var timeSpeed = 0.00006;
+        var stars = [];
+        for (var i = 0; i < 120; i++) {
+            stars.push({
+                x: Math.random() * 2500, y: Math.random() * 1500, s: Math.random() * 2 + 0.5, p: Math.random() *
+                    6.28
+            });
+        }
+        var spawnTimer = 0;
+        var CHUNK_SIZE = 800;
+        var obstacleCache = {};
+
+        // ============================================================
+        //  6. 触屏控制 - 摇杆 + 触摸射击
+        // ============================================================
+        var joystick = {
+            active: false,
+            touchId: null,
+            dx: 0,
+            dy: 0,
+            angle: 0,
+            magnitude: 0,
+            // 摇杆物理位置 (屏幕坐标)
+            screenX: 0,
+            screenY: 0,
+            radius: 60
+        };
+
+        var shootTouch = {
+            active: false,
+            touchId: null,
+            screenX: 0,
+            screenY: 0
+        };
+
+        // 摇杆DOM
+        var joystickArea = document.getElementById('joystick-area');
+        var joystickKnob = document.getElementById('joystick-knob');
+
+        // 更新摇杆位置 (响应式)
+        function updateJoystickPos() {
+            var rect = joystickArea.getBoundingClientRect();
+            joystick.screenX = rect.left + rect.width / 2;
+            joystick.screenY = rect.top + rect.height / 2;
+            joystick.radius = Math.min(rect.width, rect.height) * 0.42;
+        }
+        updateJoystickPos();
+        window.addEventListener('resize', updateJoystickPos);
+
+        // ---------- 触摸事件 ----------
+        function handleTouchStart(e) {
+            e.preventDefault();
+            var touches = e.touches;
+            for (var i = 0; i < touches.length; i++) {
+                var t = touches[i];
+                var tx = t.clientX;
+                var ty = t.clientY;
+
+                // 判断是否在摇杆区域
+                var rect = joystickArea.getBoundingClientRect();
+                var jx = rect.left + rect.width / 2;
+                var jy = rect.top + rect.height / 2;
+                var distToJoystick = Math.hypot(tx - jx, ty - jy);
+                var joystickHit = distToJoystick < rect.width * 0.7;
+
+                // 判断是否在按钮上 (由HTML按钮处理，但我们要避免干扰)
+                // 检查点击是否在按钮上
+                var isOnButton = false;
+                var btns = document.querySelectorAll('#controls button, #controls .btn-group');
+                for (var b = 0; b < btns.length; b++) {
+                    var br = btns[b].getBoundingClientRect();
+                    if (tx >= br.left && tx <= br.right && ty >= br.top && ty <= br.bottom) {
+                        isOnButton = true;
+                        break;
+                    }
+                }
+                // HUD区域也不触发射击
+                var hudEls = document.querySelectorAll('#hud span');
+                for (var h = 0; h < hudEls.length; h++) {
+                    var hr = hudEls[h].getBoundingClientRect();
+                    if (tx >= hr.left && tx <= hr.right && ty >= hr.top && ty <= hr.bottom) {
+                        isOnButton = true;
+                        break;
+                    }
+                }
+
+                if (isOnButton) continue;
+
+                // 摇杆触摸
+                if (joystickHit && !joystick.active) {
+                    joystick.active = true;
+                    joystick.touchId = t.identifier;
+                    joystickKnob.classList.add('active');
+                    updateJoystick(tx, ty);
+                    continue;
+                }
+
+                // 射击触摸 (右侧区域，或者非摇杆区域)
+                if (!joystick.active || t.identifier !== joystick.touchId) {
+                    if (!shootTouch.active) {
+                        shootTouch.active = true;
+                        shootTouch.touchId = t.identifier;
+                        shootTouch.screenX = tx;
+                        shootTouch.screenY = ty;
+                        // 立即更新瞄准
+                        updateAimFromTouch(tx, ty);
+                        mouseDown = true;
+                    }
+                }
+            }
+        }
+
+        function handleTouchMove(e) {
+            e.preventDefault();
+            var touches = e.touches;
+            for (var i = 0; i < touches.length; i++) {
+                var t = touches[i];
+                var tx = t.clientX;
+                var ty = t.clientY;
+
+                // 更新摇杆
+                if (joystick.active && t.identifier === joystick.touchId) {
+                    updateJoystick(tx, ty);
+                    continue;
+                }
+
+                // 更新射击触摸
+                if (shootTouch.active && t.identifier === shootTouch.touchId) {
+                    shootTouch.screenX = tx;
+                    shootTouch.screenY = ty;
+                    updateAimFromTouch(tx, ty);
+                    mouseDown = true;
+                    continue;
+                }
+
+                // 如果摇杆未激活，但触摸在摇杆区域，激活它
+                if (!joystick.active) {
+                    var rect = joystickArea.getBoundingClientRect();
+                    var jx = rect.left + rect.width / 2;
+                    var jy = rect.top + rect.height / 2;
+                    if (Math.hypot(tx - jx, ty - jy) < rect.width * 0.7) {
+                        joystick.active = true;
+                        joystick.touchId = t.identifier;
+                        joystickKnob.classList.add('active');
+                        updateJoystick(tx, ty);
+                    }
+                }
+            }
+        }
+
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            var touches = e.touches;
+            var remainingIds = [];
+            for (var i = 0; i < touches.length; i++) {
+                remainingIds.push(touches[i].identifier);
+            }
+
+            // 检查摇杆触摸是否结束
+            if (joystick.active && !remainingIds.includes(joystick.touchId)) {
+                joystick.active = false;
+                joystick.touchId = null;
+                joystick.dx = 0;
+                joystick.dy = 0;
+                joystick.magnitude = 0;
+                joystickKnob.classList.remove('active');
+                // 重置摇杆视觉
+                joystickKnob.style.transform = 'translate(0, 0) scale(1)';
+            }
+
+            // 检查射击触摸是否结束
+            if (shootTouch.active && !remainingIds.includes(shootTouch.touchId)) {
+                shootTouch.active = false;
+                shootTouch.touchId = null;
+                mouseDown = false;
+            }
+
+            // 如果所有触摸都结束了，重置鼠标状态
+            if (touches.length === 0) {
+                if (shootTouch.active) {
+                    shootTouch.active = false;
+                    shootTouch.touchId = null;
+                    mouseDown = false;
+                }
+                if (joystick.active) {
+                    joystick.active = false;
+                    joystick.touchId = null;
+                    joystick.dx = 0;
+                    joystick.dy = 0;
+                    joystick.magnitude = 0;
+                    joystickKnob.classList.remove('active');
+                    joystickKnob.style.transform = 'translate(0, 0) scale(1)';
+                }
+            }
+        }
+
+        function handleTouchCancel(e) {
+            e.preventDefault();
+            // 重置所有触摸状态
+            joystick.active = false;
+            joystick.touchId = null;
+            joystick.dx = 0;
+            joystick.dy = 0;
+            joystick.magnitude = 0;
+            joystickKnob.classList.remove('active');
+            joystickKnob.style.transform = 'translate(0, 0) scale(1)';
+            shootTouch.active = false;
+            shootTouch.touchId = null;
+            mouseDown = false;
+        }
+
+        // 更新摇杆
+        function updateJoystick(tx, ty) {
+            var dx = tx - joystick.screenX;
+            var dy = ty - joystick.screenY;
+            var dist = Math.hypot(dx, dy);
+            var maxDist = joystick.radius;
+            var clampDist = Math.min(dist, maxDist);
+            if (dist > 0.1) {
+                joystick.dx = (dx / dist) * (clampDist / maxDist);
+                joystick.dy = (dy / dist) * (clampDist / maxDist);
+                joystick.magnitude = clampDist / maxDist;
+                joystick.angle = Math.atan2(dy, dx);
+            } else {
+                joystick.dx = 0;
+                joystick.dy = 0;
+                joystick.magnitude = 0;
+            }
+            // 视觉反馈
+            var knobX = (joystick.dx * joystick.radius * 0.7);
+            var knobY = (joystick.dy * joystick.radius * 0.7);
+            joystickKnob.style.transform = 'translate(' + knobX + 'px, ' + knobY + 'px) scale(1.15)';
+        }
+
+        // 从触摸点更新瞄准
+        function updateAimFromTouch(tx, ty) {
+            var rect = canvas.getBoundingClientRect();
+            var scaleX = canvas.width / rect.width;
+            var scaleY = canvas.height / rect.height;
+            var cx = (tx - rect.left) * scaleX;
+            var cy = (ty - rect.top) * scaleY;
+            // 转换为世界坐标
+            var wx = cx + camera.x;
+            var wy = cy + camera.y;
+            // 更新mouseX/mouseY (用于瞄准)
+            mouseX = wx - camera.x;
+            mouseY = wy - camera.y;
+            // 同时更新realMouseX/Y
+            realMouseX = cx;
+            realMouseY = cy;
+        }
+
+        // 注册触摸事件
+        canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+        canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+        canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+        canvas.addEventListener('touchcancel', handleTouchCancel, { passive: false });
+
+        // 也保留鼠标事件（PC调试）
+        canvas.onmousemove = function (e) {
+            var rect = canvas.getBoundingClientRect();
+            var scaleX = canvas.width / rect.width;
+            var scaleY = canvas.height / rect.height;
+            realMouseX = (e.clientX - rect.left) * scaleX;
+            realMouseY = (e.clientY - rect.top) * scaleY;
+            if (!autoMode && !showMode && !killMode && !commanderMode) {
+                mouseX = realMouseX;
+                mouseY = realMouseY;
+            }
+        };
+        canvas.onmousedown = function (e) {
+            if (!autoMode && !showMode && !killMode && !commanderMode) {
+                mouseDown = true;
+                // 点击时更新瞄准位置
+                var rect = canvas.getBoundingClientRect();
+                var scaleX = canvas.width / rect.width;
+                var scaleY = canvas.height / rect.height;
+                var cx = (e.clientX - rect.left) * scaleX;
+                var cy = (e.clientY - rect.top) * scaleY;
+                mouseX = cx;
+                mouseY = cy;
+            }
+        };
+        canvas.onmouseup = function () {
+            if (!autoMode && !showMode && !killMode && !commanderMode) mouseDown = false;
+        };
+        canvas.onmouseleave = function () {
+            if (!autoMode && !showMode && !killMode && !commanderMode) mouseDown = false;
+        };
+
+        // 滚轮 (指挥官模式)
+        canvas.addEventListener('wheel', function (e) {
+            if (commanderMode) {
+                e.preventDefault();
+                if (e.deltaY > 0) selectedCard = (selectedCard + 1) % commanderCards.length;
+                else selectedCard = (selectedCard + commanderCards.length - 1) % commanderCards.length;
+            }
+        }, { passive: false });
+
+        // 点击放置 (指挥官)
+        canvas.addEventListener('click', function (e) {
+            if (commanderMode) {
+                var rect = canvas.getBoundingClientRect();
+                var scaleX = canvas.width / rect.width;
+                var scaleY = canvas.height / rect.height;
+                var mx = (e.clientX - rect.left) * scaleX + camera.x;
+                var my = (e.clientY - rect.top) * scaleY + camera.y;
+                var card = commanderCards[selectedCard];
+                for (var i = 0; i < card.count; i++) {
+                    spawnCommanderZombie(mx + (Math.random() - 0.5) * 60, my + (Math.random() - 0.5) * 60, card);
+                }
+            }
+        });
+
+        // ============================================================
+        //  7. 键盘 (保留PC支持)
+        // ============================================================
+        document.onkeydown = function (e) {
+            keys[e.key.toLowerCase()] = true;
+            var k = e.key;
+            if (k === "1") selWeapon(0);
+            if (k === "2") selWeapon(1);
+            if (k === "3") selWeapon(2);
+            if (k === "4") selWeapon(3);
+            if (k === "5") selWeapon(4);
+
+            if (commanderMode) {
+                if (k.toLowerCase() === "q") selectedCard = 0;
+                if (k.toLowerCase() === "w") selectedCard = 1;
+                if (k.toLowerCase() === "e") selectedCard = 2;
+                if (k.toLowerCase() === "r") selectedCard = 3;
+                if (k.toLowerCase() === "t") selectedCard = 4;
+            }
+
+            if (k.toLowerCase() === "f") {
+                toggleAuto();
+            }
+            if (k.toLowerCase() === "h") {
+                toggleKill();
+            }
+            if (k.toLowerCase() === "g") {
+                toggleShow();
+            }
+            if (k.toLowerCase() === "v") {
+                toggleCmd();
+            }
+        };
+        document.onkeyup = function (e) { keys[e.key.toLowerCase()] = false; };
+
+        // ============================================================
+        //  8. 按钮事件 (触屏)
+        // ============================================================
+        // 武器按钮
+        document.querySelectorAll('.weapon-btn').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var idx = parseInt(this.dataset.wp);
+                selWeapon(idx);
+            });
+            btn.addEventListener('touchend', function (e) {
+                e.preventDefault();
+                var idx = parseInt(this.dataset.wp);
+                selWeapon(idx);
+            });
+        });
+
+        // 模式切换
+        var btnAuto = document.getElementById('btnAuto');
+        var btnKill = document.getElementById('btnKill');
+        var btnShow = document.getElementById('btnShow');
+        var btnCmd = document.getElementById('btnCmd');
+
+        function toggleAuto() {
+            autoMode = !autoMode;
+            killMode = false;
+            showMode = false;
+            commanderMode = false;
+            updateModeUI();
+            if (autoMode) {
+                showMode = false;
+                killMode = false;
+                commanderMode = false;
+            }
+            updateModeDisplay();
+        }
+
+        function toggleKill() {
+            killMode = !killMode;
+            autoMode = killMode ? true : false;
+            showMode = false;
+            commanderMode = false;
+            updateModeUI();
+            updateModeDisplay();
+        }
+
+        function toggleShow() {
+            showMode = !showMode;
+            if (showMode) {
+                autoMode = false;
+                killMode = false;
+                commanderMode = false;
+                selWeapon(0);
+            }
+            updateModeUI();
+            updateModeDisplay();
+        }
+
+        function toggleCmd() {
+            if (autoMode || killMode) {
+                commanderMode = !commanderMode;
+                updateModeUI();
+                updateModeDisplay();
+            } else {
+                // 如果没开启自动或击杀，提示
+                if (!commanderMode) {
+                    alert('请先按「自动」或「击杀」模式，再开启指挥官模式');
+                } else {
+                    commanderMode = false;
+                    updateModeUI();
+                    updateModeDisplay();
+                }
+            }
+        }
+
+        function updateModeUI() {
+            btnAuto.classList.toggle('active', autoMode);
+            btnKill.classList.toggle('active', killMode);
+            btnShow.classList.toggle('active', showMode);
+            btnCmd.classList.toggle('active', commanderMode);
+            // 更新文本
+            btnAuto.textContent = autoMode ? '🤖 自动' : '🤖 自动';
+            btnKill.textContent = killMode ? '💀 击杀' : '💀 击杀';
+            btnShow.textContent = showMode ? '🎭 表演' : '🎭 表演';
+            btnCmd.textContent = commanderMode ? '👹 指挥' : '👹 指挥';
+        }
+
+        function updateModeDisplay() {
+            var modes = [];
+            if (autoMode) modes.push('自动');
+            if (killMode) modes.push('击杀');
+            if (showMode) modes.push('表演');
+            if (commanderMode) modes.push('指挥官');
+            if (modes.length === 0) modeDisplay.textContent = '🎮 手动';
+            else modeDisplay.textContent = '🎮 ' + modes.join('+');
+        }
+
+        btnAuto.addEventListener('click', toggleAuto);
+        btnAuto.addEventListener('touchend', function (e) {
+            e.preventDefault();
+            toggleAuto();
+        });
+
+        btnKill.addEventListener('click', toggleKill);
+        btnKill.addEventListener('touchend', function (e) {
+            e.preventDefault();
+            toggleKill();
+        });
+
+        btnShow.addEventListener('click', toggleShow);
+        btnShow.addEventListener('touchend', function (e) {
+            e.preventDefault();
+            toggleShow();
+        });
+
+        btnCmd.addEventListener('click', toggleCmd);
+        btnCmd.addEventListener('touchend', function (e) {
+            e.preventDefault();
+            toggleCmd();
+        });
+
+        // 初始化UI
+        updateModeUI();
+        selWeapon(0);
+
+        // ============================================================
+        //  9. 游戏逻辑 (原版函数 - 保持完整)
+        // ============================================================
+
+        function getBgColor() {
+            var t = timeOfDay;
+            if (t < 0.13 || t > 0.88) return { top: "#0a0a1a", bot: "#111133", stars: true, name: "深夜" };
+            if (t < 0.2) return { top: "#2a1a3a", bot: "#443366", stars: true, name: "黎明" };
+            if (t < 0.25) return { top: "#ffbbee", bot: "#ffccdd", stars: false, name: "🌸 粉色黎明" };
+            if (t < 0.35) return { top: "#ffcc88", bot: "#ffddaa", stars: false, name: "早晨" };
+            if (t < 0.5) return { top: "#aaddff", bot: "#88ccff", stars: false, name: "上午" };
+            if (t < 0.6) return { top: "#88ccff", bot: "#66bbff", stars: false, name: "正午" };
+            if (t < 0.7) return { top: "#99ccff", bot: "#77bbff", stars: false, name: "下午" };
+            if (t < 0.78) return { top: "#ff8844", bot: "#ff6633", stars: false, name: "傍晚" };
+            if (t < 0.84) return { top: "#6633aa", bot: "#552299", stars: true, name: "💜 紫色黄昏" };
+            return { top: "#1a1a3a", bot: "#222255", stars: true, name: "夜晚" };
+        }
+
+        function spawnMeteor() {
+            meteors.push({
+                x: Math.random() * canvas.width * 0.7,
+                y: -20,
+                speed: 10 + Math.random() * 10,
+                angle: Math.PI / 4 + (Math.random() - 0.5) * 0.3,
+                length: 60 + Math.random() * 80,
+                life: 70,
+                size: 2 + Math.random()
+            });
+        }
+
+        function addParticle(x, y, type, dirAngle, sizeMul) {
+            var sm = sizeMul || 1;
+            var p = { x: x, y: y, type: type };
+            if (type === "blood") {
+                p.color = "rgb(" + (170 + Math.random() * 80) + ",5,5)";
+                p.size = (3 + Math.random() * 8) * sm;
+                var speed = (4 + Math.random() * 10) * sm;
+                if (dirAngle !== undefined) {
+                    var spread = (Math.random() - 0.5) * 0.8;
+                    p.vx = Math.cos(dirAngle + spread) * speed;
+                    p.vy = Math.sin(dirAngle + spread) * speed;
+                } else {
+                    p.vx = (Math.random() - 0.5) * 14 * sm;
+                    p.vy = (Math.random() - 0.5) * 14 * sm;
+                }
+            } else if (type === "fire") {
+                p.color = "rgb(255," + (80 + Math.random() * 130) + ",0)";
+                p.size = (4 + Math.random() * 9) * sm;
+                p.vx = (Math.random() - 0.5) * 14 * sm;
+                p.vy = (Math.random() - 0.5) * 14 * sm;
+            } else if (type === "smoke") {
+                p.color = "rgb(40,40,40)";
+                p.size = (7 + Math.random() * 12) * sm;
+                p.vx = (Math.random() - 0.5) * 6 * sm;
+                p.vy = (-2.5 + (Math.random() - 0.5) * 3) * sm;
+            } else if (type === "flash") {
+                p.color = "#fff";
+                p.size = (14 + Math.random() * 18) * sm;
+                p.vx = (Math.random() - 0.5) * 6 * sm;
+                p.vy = (Math.random() - 0.5) * 6 * sm;
+            } else if (type === "shell") {
+                p.color = "#e6c260";
+                p.size = 4;
+                p.vx = (Math.random() - 0.5) * 4;
+                p.vy = 6;
+            } else if (type === "stone") {
+                p.color = "rgb(" + (100 + Math.random() * 60) + "," + (100 + Math.random() * 60) + "," + (100 + Math.random() *
+                    60) + ")";
+                p.size = (3 + Math.random() * 6) * sm;
+                p.vx = (Math.random() - 0.5) * 12 * sm;
+                p.vy = (Math.random() - 0.5) * 12 * sm;
+                p.gravity = 0.3;
+            } else if (type === "wood") {
+                p.color = "rgb(" + (130 + Math.random() * 50) + "," + (80 + Math.random() * 40) + "," + (40 + Math.random() *
+                    30) + ")";
+                p.size = (4 + Math.random() * 7) * sm;
+                p.vx = (Math.random() - 0.5) * 10 * sm;
+                p.vy = (Math.random() - 0.5) * 10 * sm;
+                p.gravity = 0.25;
+                p.rotation = Math.random() * Math.PI * 2;
+                p.rotSpeed = (Math.random() - 0.5) * 0.3;
+            } else if (type === "dust") {
+                p.color = "rgb(180,180,180)";
+                p.size = (5 + Math.random() * 8) * sm;
+                p.vx = (Math.random() - 0.5) * 8 * sm;
+                p.vy = (-1 + (Math.random() - 0.5) * 2) * sm;
+            }
+            p.life = 60 + Math.random() * 40;
+            p.maxLife = p.life;
+            if (type === "flash") p.life = 10;
+            if (type === "shell") p.life = 40;
+            if (type === "stone") p.life = 50 + Math.random() * 30;
+            if (type === "wood") p.life = 55 + Math.random() * 35;
+            if (type === "dust") p.life = 35 + Math.random() * 20;
+            particles.push(p);
+        }
+
+        function circleRectCollision(cx, cy, cr, rx, ry, rw, rh) {
+            var closestX = Math.max(rx, Math.min(cx, rx + rw));
+            var closestY = Math.max(ry, Math.min(cy, ry + rh));
+            var dx = cx - closestX;
+            var dy = cy - closestY;
+            var distSq = dx * dx + dy * dy;
+            if (distSq < cr * cr) {
+                var dist = Math.sqrt(distSq);
+                if (dist === 0) {
+                    var leftDist = cx - rx;
+                    var rightDist = (rx + rw) - cx;
+                    var topDist = cy - ry;
+                    var botDist = (ry + rh) - cy;
+                    var minDist = Math.min(leftDist, rightDist, topDist, botDist);
+                    if (minDist === leftDist) return { hit: true, pushX: -leftDist - cr, pushY: 0 };
+                    if (minDist === rightDist) return { hit: true, pushX: rightDist + cr, pushY: 0 };
+                    if (minDist === topDist) return { hit: true, pushX: 0, pushY: -topDist - cr };
+                    return { hit: true, pushX: 0, pushY: botDist + cr };
+                }
+                var push = cr - dist;
+                return { hit: true, pushX: dx / dist * push, pushY: dy / dist * push };
+            }
+            return { hit: false, pushX: 0, pushY: 0 };
+        }
+
+        function resolveObstacleCollision(x, y, r) {
+            var totalPushX = 0;
+            var totalPushY = 0;
+            for (var i = 0; i < obstacles.length; i++) {
+                var obs = obstacles[i];
+                if (obs.hp <= 0) continue;
+                var col = circleRectCollision(x, y, r, obs.x, obs.y, obs.w, obs.h);
+                if (col.hit) {
+                    totalPushX += col.pushX;
+                    totalPushY += col.pushY;
+                }
+            }
+            return { pushX: totalPushX, pushY: totalPushY };
+        }
+
+        function raycastObstacle(x, y, angle, maxDist) {
+            var step = 10;
+            var dx = Math.cos(angle) * step;
+            var dy = Math.sin(angle) * step;
+            var cx = x,
+                cy = y;
+            for (var d = 0; d < maxDist; d += step) {
+                cx += dx;
+                cy += dy;
+                for (var i = 0; i < obstacles.length; i++) {
+                    var obs = obstacles[i];
+                    if (obs.hp <= 0) continue;
+                    if (cx > obs.x && cx < obs.x + obs.w && cy > obs.y && cy < obs.y + obs.h) {
+                        return { hit: true, dist: d, obs: obs };
+                    }
+                }
+            }
+            return { hit: false, dist: maxDist, obs: null };
+        }
+
+        function getChunkKey(cx, cy) { return cx + "," + cy; }
+
+        function generateObstaclesForChunk(cx, cy) {
+            var key = getChunkKey(cx, cy);
+            if (obstacleCache[key]) return obstacleCache[key];
+            var obs = [];
+            var seed = cx * 73856093 ^ cy * 19349663;
+            var rand = function () {
+                seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+                return seed / 0x7fffffff;
+            };
+            if (Math.abs(cx) <= 2 && Math.abs(cy) <= 2) {
+                obstacleCache[key] = obs;
+                return obs;
+            }
+            var count = 2 + Math.floor(rand() * 4);
+            for (var i = 0; i < count; i++) {
+                var ox = cx * CHUNK_SIZE + rand() * CHUNK_SIZE;
+                var oy = cy * CHUNK_SIZE + rand() * CHUNK_SIZE;
+                var type = rand() > 0.5 ? "stone" : "wood";
+                var w = type === "stone" ? 50 + rand() * 60 : 40 + rand() * 50;
+                var h = type === "stone" ? 40 + rand() * 40 : 30 + rand() * 40;
+                var hp = type === "stone" ? 30 : 10;
+                obs.push({ x: ox, y: oy, w: w, h: h, type: type, hp: hp, maxHp: hp });
+            }
+            obstacleCache[key] = obs;
+            return obs;
+        }
+
+        function refreshObstacles() {
+            var pcx = Math.floor(player.x / CHUNK_SIZE);
+            var pcy = Math.floor(player.y / CHUNK_SIZE);
+            var visible = [];
+            for (var dx = -2; dx <= 2; dx++) {
+                for (var dy = -2; dy <= 2; dy++) {
+                    var cx = pcx + dx;
+                    var cy = pcy + dy;
+                    var chunkObs = generateObstaclesForChunk(cx, cy);
+                    for (var i = 0; i < chunkObs.length; i++) {
+                        if (chunkObs[i].hp > 0) visible.push(chunkObs[i]);
+                    }
+                }
+            }
+            obstacles = visible;
+        }
+
+        function damageObstacle(obs, dmg, angle) {
+            obs.hp -= dmg;
+            if (obs.type === "stone") {
+                for (var i = 0; i < 3; i++) addParticle(obs.x + obs.w / 2, obs.y + obs.h / 2, "stone", angle, 0.8);
+                for (var i = 0; i < 2; i++) addParticle(obs.x + obs.w / 2, obs.y + obs.h / 2, "dust");
+            } else {
+                for (var i = 0; i < 4; i++) addParticle(obs.x + obs.w / 2, obs.y + obs.h / 2, "wood", angle, 0.8);
+            }
+            if (obs.hp <= 0) {
+                destroyObstacle(obs, angle);
+            }
+        }
+
+        function destroyObstacle(obs, angle) {
+            var cx = obs.x + obs.w / 2;
+            var cy = obs.y + obs.h / 2;
+            if (obs.type === "stone") {
+                for (var i = 0; i < 25; i++) addParticle(cx, cy, "stone", angle ? angle + (Math.random() - 0.5) * 2 :
+                    undefined, 1.2);
+                for (var i = 0; i < 15; i++) addParticle(cx, cy, "dust");
+            } else {
+                for (var i = 0; i < 30; i++) addParticle(cx, cy, "wood", angle ? angle + (Math.random() - 0.5) * 2 :
+                    undefined, 1.1);
+                for (var i = 0; i < 15; i++) addParticle(cx, cy, "fire");
+                for (var i = 0; i < 5; i++) addParticle(cx, cy, "flash");
+            }
+            score += obs.type === "stone" ? 5 : 3;
+            scoreDom.innerText = score;
+        }
+
+        function updateZombieSpawning() {
+            var maxZombies = 60;
+            if (showMode) maxZombies = 25;
+            spawnTimer++;
+            var spawnRate = commanderMode ? 15 : 30;
+            if (spawnTimer >= spawnRate && zombies.length < maxZombies) {
+                spawnTimer = 0;
+                var ang = Math.random() * Math.PI * 2;
+                var dist = 900 + Math.random() * 400;
+                var z = {
+                    x: player.x + Math.cos(ang) * dist,
+                    y: player.y + Math.sin(ang) * dist,
+                    size: 20 + Math.random() * 50,
+                    hp: 0,
+                    maxHp: 0,
+                    speed: 0,
+                    damage: 0,
+                    kbResist: 0,
+                    kbVx: 0,
+                    kbVy: 0,
+                    armRot: 0,
+                    armDir: Math.random() > 0.5 ? 1 : -1,
+                    shade: Math.random() * 30,
+                    stuckTimer: 0,
+                    zType: "normal",
+                    alpha: 1.0,
+                    spawnAlpha: 0
+                };
+                z.hp = Math.floor(2 + (z.size - 20) * 0.36);
+                z.maxHp = z.hp;
+                z.speed = 3.8 - (z.size - 20) * 0.056;
+                if (z.speed < 0.8) z.speed = 0.8;
+                z.damage = 0.6 + (z.size - 20) * 0.03;
+                z.kbResist = 0.4 + (z.size - 20) * 0.012;
+                z.tier = z.size < 30 ? "s" : (z.size < 50 ? "m" : "b");
+                zombies.push(z);
+            }
+        }
+
+        function spawnCommanderZombie(x, y, card) {
+            var z = {
+                x: x,
+                y: y,
+                size: card.size,
+                hp: card.hp,
+                maxHp: card.hp,
+                speed: card.speed,
+                damage: card.damage,
+                kbResist: card.type === 'tank' ? 0.8 : 0.4,
+                kbVx: 0,
+                kbVy: 0,
+                armRot: 0,
+                armDir: 1,
+                shade: Math.random() * 30,
+                stuckTimer: 0,
+                zType: card.type,
+                tier: card.size > 40 ? 'b' : (card.size > 25 ? 'm' : 's'),
+                alpha: card.type === 'stalker' ? 0.3 : 1.0,
+                spawnAlpha: 0
+            };
+            zombies.push(z);
+        }
+
+        function shoot() {
+            if (!mouseDown) return;
+            var now = Date.now();
+            if (now - lastShot < getDelay()) return;
+            lastShot = now;
+
+            var wp = getWp();
+            var wmx = mouseX + camera.x;
+            var wmy = mouseY + camera.y;
+            var baseAng = Math.atan2(wmy - player.y, wmx - player.x);
+
+            var sniperDmg = wp.dmg;
+            if (wp.sniper) {
+                var dist = Math.hypot(wmx - player.x, wmy - player.y);
+                var maxDist = 850;
+                var minDmg = 4;
+                var maxDmg = 32;
+                sniperDmg = Math.min(maxDmg, minDmg + (Math.min(dist, maxDist) / maxDist) * (maxDmg - minDmg));
+            }
+
+            var dmgMul = killMode ? 2 : 1;
+
+            if (wp.grenade) {
+                var a = baseAng + (Math.random() - 0.5) * wp.spread;
+                spawnGrenade(player.x, player.y, a, wp.speed, wp.radius, wp.dmg * dmgMul);
+            } else if (wp.num === 1) {
+                var a = baseAng + (Math.random() - 0.5) * wp.spread;
+                var dmgVal = (wp.sniper ? sniperDmg : wp.dmg) * dmgMul;
+                bullets.push({
+                    x: player.x,
+                    y: player.y,
+                    vx: Math.cos(a) * wp.speed,
+                    vy: Math.sin(a) * wp.speed,
+                    size: wp.size,
+                    color: wp.color,
+                    life: 90,
+                    dmg: dmgVal,
+                    angle: a,
+                    kb: wp.kb || 0,
+                    isSniper: wp.sniper || false,
+                    startX: player.x,
+                    startY: player.y
+                });
+            } else {
+                for (var i = 0; i < wp.num; i++) {
+                    var off = (i / (wp.num - 1) - 0.5) * wp.spread;
+                    var a2 = baseAng + off;
+                    bullets.push({
+                        x: player.x,
+                        y: player.y,
+                        vx: Math.cos(a2) * wp.speed,
+                        vy: Math.sin(a2) * wp.speed,
+                        size: wp.size,
+                        color: wp.color,
+                        life: 90,
+                        dmg: wp.dmg * dmgMul,
+                        angle: a2,
+                        kb: wp.kb || 0
+                    });
+                }
+            }
+
+            for (var i = 0; i < 16; i++) addParticle(player.x, player.y, "flash");
+            for (var i = 0; i < 6; i++) addParticle(player.x, player.y, "shell");
+        }
+
+        function spawnGrenade(x, y, angle, speed, radius, dmg) {
+            grenades.push({
+                x: x,
+                y: y,
+                vx: Math.cos(angle) * speed,
+                vy: Math.sin(angle) * speed,
+                angle: angle,
+                size: 11,
+                radius: radius,
+                dmg: dmg || 3,
+                life: 120,
+                fuse: 90,
+                stuck: false,
+                stuckObs: null,
+                stuckZombie: null,
+                offsetX: 0,
+                offsetY: 0,
+                stuckOffsetX: 0,
+                stuckOffsetY: 0,
+                bounces: 0,
+                maxBounces: 2,
+                rot: 0,
+                rotSpeed: 0.15 + Math.random() * 0.1
+            });
+        }
+
+        function grenadeExplode(g) {
+            var x = g.x,
+                y = g.y;
+            var r = g.radius;
+            var baseDmg = g.dmg || 3;
+
+            explosions.push({ x: x, y: y, radius: r, life: 30, maxLife: 30 });
+
+            for (var i = 0; i < 80; i++) addParticle(x, y, "fire");
+            for (var i = 0; i < 50; i++) addParticle(x, y, "smoke");
+            for (var i = 0; i < 20; i++) addParticle(x, y, "flash");
+
+            for (var i = zombies.length - 1; i >= 0; i--) {
+                var z = zombies[i];
+                var d = Math.hypot(z.x - x, z.y - y);
+                if (d < r) {
+                    var dmg = baseDmg * 2.5 * (1 - d / r * 0.4);
+                    z.hp -= dmg;
+                    var ang = Math.atan2(z.y - y, z.x - x);
+                    z.kbVx += Math.cos(ang) * 16 * (1 - d / r);
+                    z.kbVy += Math.sin(ang) * 16 * (1 - d / r);
+                    for (var k = 0; k < 6; k++) addParticle(z.x, z.y, "blood");
+                    if (z.hp <= 0) killZombie(z, i);
+                }
+            }
+
+            for (var i = obstacles.length - 1; i >= 0; i--) {
+                var obs = obstacles[i];
+                var ocx = obs.x + obs.w / 2;
+                var ocy = obs.y + obs.h / 2;
+                var d = Math.hypot(ocx - x, ocy - y);
+                if (d < r + Math.max(obs.w, obs.h) / 2) {
+                    var dmg = 15 * (1 - d / r * 0.3);
+                    var ang = Math.atan2(ocy - y, ocx - x);
+                    damageObstacle(obs, dmg, ang);
+                }
+            }
+        }
+
+        function killZombie(z, idx) {
+            var sizeRatio = (z.size - 20) / 50;
+            var bloodCnt = Math.floor(20 + sizeRatio * 80);
+            var fireCnt = Math.floor(10 + sizeRatio * 50);
+            var smokeCnt = Math.floor(5 + sizeRatio * 35);
+            var flashCnt = Math.floor(3 + sizeRatio * 15);
+            var sizeMul = 0.6 + sizeRatio;
+
+            for (var i = 0; i < bloodCnt; i++) addParticle(z.x, z.y, "blood", undefined, sizeMul);
+            for (var i = 0; i < fireCnt; i++) addParticle(z.x, z.y, "fire", undefined, sizeMul);
+            for (var i = 0; i < smokeCnt; i++) addParticle(z.x, z.y, "smoke", undefined, sizeMul);
+            for (var i = 0; i < flashCnt; i++) addParticle(z.x, z.y, "flash", undefined, sizeMul);
+
+            score += Math.floor(10 + z.size * 0.5);
+            scoreDom.innerText = score;
+            zombies.splice(idx, 1);
+        }
+
+        // ===== AI =====
+        function analyzeBattle() {
+            if (zombies.length === 0) return null;
+            var totalDanger = 0;
+            var bigCount = 0;
+            var nearest = null;
+            var minD = Infinity;
+            var fastest = null;
+            var fastestRate = 0;
+            var clusterX = 0,
+                clusterY = 0,
+                clusterW = 0;
+            var denseCount = 0;
+            var dirDanger = [0, 0, 0, 0, 0, 0, 0, 0];
+            var surrounded = 0;
+
+            for (var i = 0; i < zombies.length; i++) {
+                var z = zombies[i];
+                var dx = z.x - player.x;
+                var dy = z.y - player.y;
+                var d = Math.hypot(dx, dy);
+                var ang = Math.atan2(dy, dx);
+
+                if (d < minD) {
+                    minD = d;
+                    nearest = z;
+                }
+
+                var approach = z.speed / Math.max(d, 30);
+                if (approach > fastestRate) {
+                    fastestRate = approach;
+                    fastest = z;
+                }
+
+                var effD = Math.max(d - z.size - player.size, 20);
+                var dangerMul = (z.zType === 'stalker') ? 0.1 : 1.0;
+                var danger = (z.speed / 1.5) * z.damage / (effD * effD) * 8000 * dangerMul;
+                totalDanger += danger;
+
+                if (z.tier === "b") bigCount++;
+
+                var w = 1 / Math.max(d, 100);
+                clusterX += z.x * w;
+                clusterY += z.y * w;
+                clusterW += w;
+
+                var dirIdx = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 8) % 8;
+                if (dirIdx < 0) dirIdx += 8;
+                dirDanger[dirIdx] += danger;
+            }
+
+            clusterX /= clusterW;
+            clusterY /= clusterW;
+
+            for (var i = 0; i < zombies.length; i++) {
+                var z = zombies[i];
+                if (Math.hypot(z.x - clusterX, z.y - clusterY) < 200) denseCount++;
+            }
+            var density = denseCount / Math.max(zombies.length, 1);
+
+            var safestDir = 0,
+                minDanger = Infinity;
+            for (var i = 0; i < 8; i++) {
+                if (dirDanger[i] > 5) surrounded++;
+                if (dirDanger[i] < minDanger) {
+                    minDanger = dirDanger[i];
+                    safestDir = i;
+                }
+            }
+
+            return {
+                totalDanger: totalDanger,
+                bigCount: bigCount,
+                nearest: nearest,
+                minD: minD,
+                fastest: fastest,
+                fastestRate: fastestRate,
+                clusterX: clusterX,
+                clusterY: clusterY,
+                density: density,
+                denseCount: denseCount,
+                count: zombies.length,
+                safestAngle: (safestDir / 8) * Math.PI * 2 - Math.PI,
+                dirDanger: dirDanger,
+                surrounded: surrounded
+            };
+        }
+
+        function aiSelectWeapon(info) {
+            if (!info) return 2;
+            if (info.surrounded >= 5 || info.minD < 90 || (info.surrounded >= 3 && info.minD < 150 && playerHP < 40))
+                return 0;
+            if (info.density > 0.65 && info.denseCount >= 6) return 4;
+            if (info.density > 0.5 && info.denseCount >= 8) return 4;
+            if (info.bigCount > 0 && info.minD > 300) return 3;
+            if (info.count <= 4 && info.minD > 400) return 3;
+
+            var mgScore = 0,
+                arScore = 0;
+            if (info.minD < 200) {
+                mgScore += 60;
+                arScore += 20;
+            } else if (info.minD < 350) {
+                mgScore += 40;
+                arScore += 50;
+            } else {
+                mgScore += 10;
+                arScore += 30;
+            }
+            if (info.count > 15) {
+                mgScore += 50;
+                arScore += 20;
+            }
+            if (info.density > 0.4) { mgScore += 30; }
+            if (killMode) mgScore += 40;
+            if (mgScore > arScore) return 2;
+            return 1;
+        }
+
+        function dirDangerAt(angle, info) {
+            var dirIdx = Math.floor(((angle + Math.PI) / (Math.PI * 2)) * 8) % 8;
+            if (dirIdx < 0) dirIdx += 8;
+            return info.dirDanger[dirIdx] || 0;
+        }
+
+        function normAngle(a) {
+            while (a > Math.PI) a -= Math.PI * 2;
+            while (a < -Math.PI) a += Math.PI * 2;
+            return a;
+        }
+
+        function findBestMoveAngle(desiredAngle, info) {
+            var bestAng = desiredAngle;
+            var bestScore = -Infinity;
+            var rays = 16;
+            var range = Math.PI * 1.2;
+            var rayDist = 150;
+
+            for (var i = 0; i < rays; i++) {
+                var off = (i / (rays - 1) - 0.5) * range;
+                var testAng = normAngle(desiredAngle + off);
+                var angDiff = Math.abs(normAngle(testAng - desiredAngle));
+                var dirScore = (1 - angDiff / Math.PI) * 60;
+                var danger = dirDangerAt(testAng, info);
+                var dangerScore = -danger * 3;
+                var ray = raycastObstacle(player.x, player.y, testAng, rayDist);
+                var obsScore = ray.hit ? -(rayDist - ray.dist) * 0.3 : 0;
+                var total = dirScore + dangerScore + obsScore;
+                if (total > bestScore) {
+                    bestScore = total;
+                    bestAng = testAng;
+                }
+            }
+            return bestAng;
+        }
+
+        function autoAI() {
+            if (!autoMode || zombies.length === 0) return;
+            var info = analyzeBattle();
+            if (!info) return;
+
+            autoWeaponTimer--;
+            if (autoWeaponTimer <= 0) {
+                autoWeaponTimer = 20;
+                var bestWp = aiSelectWeapon(info);
+                if (bestWp !== curWp) selWeapon(bestWp);
+            }
+
+            var target = info.nearest;
+
+            if (killMode) {
+                if (info.bigCount > 0) {
+                    for (var i = 0; i < zombies.length; i++) {
+                        if (zombies[i].tier === "b") { target = zombies[i]; break; }
+                    }
+                } else if (info.density > 0.5 && info.denseCount >= 4) {
+                    var clusterZ = null;
+                    var minCD = Infinity;
+                    for (var i = 0; i < zombies.length; i++) {
+                        var d = Math.hypot(zombies[i].x - info.clusterX, zombies[i].y - info.clusterY);
+                        if (d < minCD) {
+                            minCD = d;
+                            clusterZ = zombies[i];
+                        }
+                    }
+                    if (clusterZ) target = clusterZ;
+                }
+            } else {
+                if (info.fastest && info.fastestRate > 0.015 && info.fastest !== info.nearest) {
+                    var nearestThreat = info.nearest.speed / Math.max(info.minD, 30);
+                    if (info.fastestRate > nearestThreat * 1.3) target = info.fastest;
+                }
+                if (info.density > 0.5 && curWp === 4) {
+                    var clusterZ = null;
+                    var minCD = Infinity;
+                    for (var i = 0; i < zombies.length; i++) {
+                        var z = zombies[i];
+                        var d = Math.hypot(z.x - info.clusterX, z.y - info.clusterY);
+                        if (d < minCD) {
+                            minCD = d;
+                            clusterZ = z;
+                        }
+                    }
+                    if (clusterZ && info.denseCount >= 4) target = clusterZ;
+                }
+                if (curWp === 3 && info.bigCount > 0) {
+                    var bigZ = null;
+                    var minBD = Infinity;
+                    for (var i = 0; i < zombies.length; i++) {
+                        var z = zombies[i];
+                        if (z.tier === "b") {
+                            var d = Math.hypot(z.x - player.x, z.y - player.y);
+                            if (d < minBD) {
+                                minBD = d;
+                                bigZ = z;
+                            }
+                        }
+                    }
+                    if (bigZ && minBD < 500) target = bigZ;
+                }
+            }
+
+            if (target) {
+                mouseX = target.x - camera.x;
+                mouseY = target.y - camera.y;
+                mouseDown = true;
+            }
+
+            autoMoveTimer--;
+            var desiredAngle;
+
+            if (killMode) {
+                var killIdealDist = 150;
+                if (curWp === 3) killIdealDist = 400;
+                if (curWp === 0) killIdealDist = 80;
+
+                if (info.minD > killIdealDist + 50) {
+                    desiredAngle = Math.atan2(info.nearest.y - player.y, info.nearest.x - player.x);
+                } else if (info.minD < killIdealDist - 30) {
+                    var awayAng = Math.atan2(player.y - info.nearest.y, player.x - info.nearest.x);
+                    desiredAngle = awayAng;
+                } else {
+                    var toZAng = Math.atan2(info.nearest.y - player.y, info.nearest.x - player.x);
+                    desiredAngle = toZAng + (Math.sin(Date.now() / 200) > 0 ? Math.PI / 2 : -Math.PI / 2);
+                }
+            } else {
+                var idealDist = 320;
+                if (info.totalDanger > 35 || info.minD < 180 || info.surrounded >= 5) {
+                    desiredAngle = info.safestAngle;
+                } else if (info.minD < idealDist) {
+                    var awayAng = Math.atan2(player.y - info.nearest.y, player.x - info.nearest.x);
+                    desiredAngle = normAngle(awayAng * 0.6 + info.safestAngle * 0.4);
+                } else if (info.minD > 550) {
+                    desiredAngle = Math.atan2(info.nearest.y - player.y, info.nearest.x - player.x);
+                } else {
+                    var toZAng = Math.atan2(info.nearest.y - player.y, info.nearest.x - player.x);
+                    var left = toZAng + Math.PI / 2;
+                    var right = toZAng - Math.PI / 2;
+                    var leftD = dirDangerAt(left, info);
+                    var rightD = dirDangerAt(right, info);
+                    desiredAngle = leftD < rightD ? left : right;
+                }
+            }
+
+            if (autoMoveTimer <= 0) {
+                autoMoveTimer = 8;
+                autoMoveAngle = findBestMoveAngle(desiredAngle, info);
+            }
+
+            var sp = killMode ? PSPEED * 1.2 : (info.totalDanger > 30 ? PSPEED * 1.15 : PSPEED * 0.9);
+            var dx = Math.cos(autoMoveAngle) * sp;
+            var dy = Math.sin(autoMoveAngle) * sp;
+
+            var newX = player.x + dx;
+            var pushX = resolveObstacleCollision(newX, player.y, player.size);
+            player.x = newX + pushX.pushX;
+
+            var newY = player.y + dy;
+            var pushY = resolveObstacleCollision(player.x, newY, player.size);
+            player.y = newY + pushY.pushY;
+        }
+
+        function showAI() {
+            if (!showMode) return;
+            var nearest = null;
+            var minD = Infinity;
+            for (var i = 0; i < zombies.length; i++) {
+                var d = Math.hypot(zombies[i].x - player.x, zombies[i].y - player.y);
+                if (d < minD) {
+                    minD = d;
+                    nearest = zombies[i];
+                }
+            }
+
+            if (nearest && minD < 200) {
+                mouseX = nearest.x - camera.x;
+                mouseY = nearest.y - camera.y;
+            } else {
+                showAngle += showSpinSpeed;
+                if (showAngle > Math.PI * 2) showAngle -= Math.PI * 2;
+                var tx = player.x + Math.cos(showAngle) * 500;
+                var ty = player.y + Math.sin(showAngle) * 500;
+                mouseX = tx - camera.x;
+                mouseY = ty - camera.y;
+            }
+
+            showSpinTimer--;
+            if (showSpinTimer <= 0) {
+                showSpinTimer = 80 + Math.floor(Math.random() * 150);
+                showSpinSpeed = 0.06 + Math.random() * 0.18;
+            }
+
+            mouseDown = true;
+
+            autoMoveTimer--;
+            if (autoMoveTimer <= 0) {
+                autoMoveTimer = 60 + Math.floor(Math.random() * 120);
+                autoMoveAngle = Math.random() * Math.PI * 2;
+            }
+            var sp = PSPEED * 0.5;
+            var dx = Math.cos(autoMoveAngle) * sp;
+            var dy = Math.sin(autoMoveAngle) * sp;
+
+            var newX = player.x + dx;
+            var pushX = resolveObstacleCollision(newX, player.y, player.size);
+            player.x = newX + pushX.pushX;
+            if (pushX.pushX !== 0) autoMoveAngle = normAngle(autoMoveAngle + Math.PI * (Math.random() > 0.5 ? 0.5 : -0.5));
+
+            var newY = player.y + dy;
+            var pushY = resolveObstacleCollision(player.x, newY, player.size);
+            player.y = newY + pushY.pushY;
+            if (pushY.pushY !== 0) autoMoveAngle = normAngle(autoMoveAngle + Math.PI * (Math.random() > 0.5 ? 0.5 : -0.5));
+        }
+
+        // ============================================================
+        //  10. 主循环
+        // ============================================================
+        function loop() {
+            // ---- 时间 ----
+            timeOfDay += timeSpeed;
+            if (timeOfDay > 1) timeOfDay -= 1;
+            var bg = getBgColor();
+            timeNameDom.innerText = bg.name;
+
+            // ---- 背景 ----
+            var grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            grad.addColorStop(0, bg.top);
+            grad.addColorStop(1, bg.bot);
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (bg.stars) {
+                for (var i = 0; i < stars.length; i++) {
+                    var s = stars[i];
+                    s.p += 0.02;
+                    var a = 0.3 + Math.sin(s.p) * 0.35;
+                    var sx = ((s.x - camera.x * 0.05) % canvas.width + canvas.width) % canvas.width;
+                    var sy = ((s.y - camera.y * 0.03) % canvas.height + canvas.height) % canvas.height;
+                    ctx.fillStyle = "rgba(255,255,255," + a + ")";
+                    ctx.beginPath();
+                    ctx.arc(sx, sy, s.s, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                if (Math.random() < 0.006) spawnMeteor();
+            }
+
+            for (var i = meteors.length - 1; i >= 0; i--) {
+                var m = meteors[i];
+                m.x += Math.cos(m.angle) * m.speed;
+                m.y += Math.sin(m.angle) * m.speed;
+                m.life--;
+                var fadeIn = Math.min(1, (70 - m.life) / 15);
+                var fadeOut = Math.min(1, m.life / 20);
+                var alpha = Math.min(fadeIn, fadeOut);
+                var tailX = m.x - Math.cos(m.angle) * m.length;
+                var tailY = m.y - Math.sin(m.angle) * m.length;
+                var mgrad = ctx.createLinearGradient(tailX, tailY, m.x, m.y);
+                mgrad.addColorStop(0, "rgba(255,255,255,0)");
+                mgrad.addColorStop(0.6, "rgba(200,220,255," + (alpha * 0.4) + ")");
+                mgrad.addColorStop(1, "rgba(255,255,255," + alpha + ")");
+                ctx.strokeStyle = mgrad;
+                ctx.lineWidth = m.size;
+                ctx.beginPath();
+                ctx.moveTo(tailX, tailY);
+                ctx.lineTo(m.x, m.y);
+                ctx.stroke();
+                ctx.fillStyle = "rgba(255,255,255," + alpha + ")";
+                ctx.beginPath();
+                ctx.arc(m.x, m.y, m.size * 1.5, 0, Math.PI * 2);
+                ctx.fill();
+                if (m.y > canvas.height + 50 || m.life <= 0) meteors.splice(i, 1);
+            }
+
+            refreshObstacles();
+            updateZombieSpawning();
+
+            // ---- 移动 (触屏摇杆) ----
+            if (!autoMode && !showMode && !killMode && !commanderMode) {
+                var dx = 0,
+                    dy = 0;
+                // 键盘
+                if (keys["w"] || keys["arrowup"]) dy -= PSPEED;
+                if (keys["s"] || keys["arrowdown"]) dy += PSPEED;
+                if (keys["a"] || keys["arrowleft"]) dx -= PSPEED;
+                if (keys["d"] || keys["arrowright"]) dx += PSPEED;
+                // 摇杆
+                if (joystick.active && joystick.magnitude > 0.08) {
+                    var jSpeed = PSPEED * joystick.magnitude * 1.2;
+                    dx += Math.cos(joystick.angle) * jSpeed;
+                    dy += Math.sin(joystick.angle) * jSpeed;
+                }
+                if (dx !== 0 || dy !== 0) player.walkCycle += 0.2;
+                // 应用移动 + 碰撞
+                if (dx !== 0) {
+                    var newX = player.x + dx;
+                    var push = resolveObstacleCollision(newX, player.y, player.size);
+                    player.x = newX + push.pushX;
+                }
+                if (dy !== 0) {
+                    var newY = player.y + dy;
+                    var push = resolveObstacleCollision(player.x, newY, player.size);
+                    player.y = newY + push.pushY;
+                }
+            }
+
+            if (autoMode) autoAI();
+            if (showMode) showAI();
+
+            // ---- 瞄准 ----
+            var wmx = mouseX + camera.x;
+            var wmy = mouseY + camera.y;
+            player.angle = Math.atan2(wmy - player.y, wmx - player.x);
+
+            camera.x = player.x - canvas.width / 2;
+            camera.y = player.y - canvas.height / 2;
+
+            // ---- 射击 ----
+            shoot();
+
+            // ---- 子弹 ----
+            for (var i = bullets.length - 1; i >= 0; i--) {
+                var b = bullets[i];
+                b.x += b.vx;
+                b.y += b.vy;
+                b.life--;
+                var hit = false;
+
+                for (var j = obstacles.length - 1; j >= 0; j--) {
+                    var obs = obstacles[j];
+                    if (obs.hp <= 0) continue;
+                    var col = circleRectCollision(b.x, b.y, b.size, obs.x, obs.y, obs.w, obs.h);
+                    if (col.hit) {
+                        hit = true;
+                        damageObstacle(obs, b.dmg, b.angle); break;
+                    }
+                }
+                if (hit) { bullets.splice(i, 1); continue; }
+
+                for (var j = zombies.length - 1; j >= 0; j--) {
+                    var z = zombies[j];
+                    var d = Math.hypot(b.x - z.x, b.y - z.y);
+                    if (d < b.size + z.size) {
+                        hit = true;
+                        z.hp -= b.dmg;
+                        if (b.kb > 0) {
+                            z.kbVx += Math.cos(b.angle) * b.kb / z.kbResist;
+                            z.kbVy += Math.sin(b.angle) * b.kb / z.kbResist;
+                            var pMul = 0.6 + (z.size - 20) / 50;
+                            for (var k = 0; k < 10; k++) addParticle(z.x, z.y, "blood", b.angle, pMul);
+                        } else {
+                            for (var k = 0; k < 3; k++) addParticle(z.x, z.y, "blood");
+                        }
+                        if (z.hp <= 0) {
+                            if (b.kb > 0) {
+                                var sizeRatio = (z.size - 20) / 50;
+                                var bloodCnt = Math.floor(25 + sizeRatio * 90);
+                                var sizeMul = 0.6 + sizeRatio;
+                                for (var k = 0; k < bloodCnt; k++) addParticle(z.x, z.y, "blood", b.angle, sizeMul);
+                                for (var k = 0; k < 15; k++) addParticle(z.x, z.y, "fire");
+                                for (var k = 0; k < 8; k++) addParticle(z.x, z.y, "flash");
+                                score += Math.floor(10 + z.size * 0.5);
+                                scoreDom.innerText = score;
+                                zombies.splice(j, 1);
+                            } else {
+                                killZombie(z, j);
+                            }
+                        }
+                        break;
+                    }
+                }
+                if (hit || b.life <= 0) bullets.splice(i, 1);
+            }
+
+            // ---- 榴弹 ----
+            for (var i = grenades.length - 1; i >= 0; i--) {
+                var g = grenades[i];
+                g.rot += g.rotSpeed;
+
+                if (g.stuckZombie) {
+                    if (g.stuckZombie.hp <= 0) { g.stuckZombie = null; } else {
+                        g.x = g.stuckZombie.x + g.offsetX;
+                        g.y = g.stuckZombie.y + g.offsetY;
+                    }
+                    g.fuse--;
+                    if (g.fuse <= 0) {
+                        grenadeExplode(g);
+                        grenades.splice(i, 1); continue;
+                    }
+                } else if (g.stuck) {
+                    if (g.stuckObs && g.stuckObs.hp > 0) {
+                        g.x = g.stuckObs.x + g.stuckOffsetX;
+                        g.y = g.stuckObs.y + g.stuckOffsetY;
+                    }
+                    g.fuse--;
+                    if (g.fuse <= 0) {
+                        grenadeExplode(g);
+                        grenades.splice(i, 1); continue;
+                    }
+                } else {
+                    g.x += g.vx;
+                    g.y += g.vy;
+                    g.vx *= 0.985;
+                    g.vy *= 0.985;
+                    g.life--;
+                    g.fuse--;
+
+                    var hitObs = false;
+                    for (var j = 0; j < obstacles.length; j++) {
+                        var obs = obstacles[j];
+                        if (obs.hp <= 0) continue;
+                        var col = circleRectCollision(g.x, g.y, g.size, obs.x, obs.y, obs.w, obs.h);
+                        if (col.hit) {
+                            hitObs = true;
+                            if (g.bounces < g.maxBounces) {
+                                g.x += col.pushX;
+                                g.y += col.pushY;
+                                var cx = obs.x + obs.w / 2;
+                                var cy = obs.y + obs.h / 2;
+                                var nx = g.x - cx;
+                                var ny = g.y - cy;
+                                if (Math.abs(nx / obs.w) > Math.abs(ny / obs.h)) { g.vx = -g.vx * 0.6; } else {
+                                    g.vy =
+                                    -g.vy * 0.6;
+                                }
+                                g.bounces++;
+                                damageObstacle(obs, 1, g.angle);
+                            } else {
+                                g.stuck = true;
+                                g.stuckObs = obs;
+                                g.stuckOffsetX = g.x - obs.x;
+                                g.stuckOffsetY = g.y - obs.y;
+                                g.fuse = 45;
+                                damageObstacle(obs, 2, g.angle);
+                            }
+                            break;
+                        }
+                    }
+                    if (hitObs) continue;
+
+                    var hitZ = false;
+                    for (var j = zombies.length - 1; j >= 0; j--) {
+                        var z = zombies[j];
+                        var d = Math.hypot(g.x - z.x, g.y - z.y);
+                        if (d < g.size + z.size) {
+                            hitZ = true;
+                            g.stuckZombie = z;
+                            g.offsetX = g.x - z.x;
+                            g.offsetY = g.y - z.y;
+                            g.fuse = 60;
+                            g.vx = 0;
+                            g.vy = 0;
+                            break;
+                        }
+                    }
+                    if (hitZ) continue;
+
+                    if (g.fuse <= 0 || g.life <= 0) {
+                        grenadeExplode(g);
+                        grenades.splice(i, 1);
+                    }
+                }
+            }
+
+            // ---- 障碍物绘制 ----
+            for (var i = 0; i < obstacles.length; i++) {
+                var obs = obstacles[i];
+                var ox = obs.x - camera.x;
+                var oy = obs.y - camera.y;
+                ctx.fillStyle = "rgba(0,0,0,0.25)";
+                ctx.fillRect(ox + 4, oy + 6, obs.w, obs.h);
+                if (obs.type === "stone") {
+                    ctx.fillStyle = "#777";
+                    ctx.fillRect(ox, oy, obs.w, obs.h);
+                    ctx.fillStyle = "#999";
+                    ctx.fillRect(ox, oy, obs.w, obs.h * 0.3);
+                    ctx.fillStyle = "#555";
+                    ctx.fillRect(ox, oy + obs.h - 6, obs.w, 6);
+                    ctx.strokeStyle = "#555";
+                    ctx.lineWidth = 2;
+                    var brickH = obs.h / 3;
+                    for (var k = 1; k < 3; k++) {
+                        ctx.beginPath();
+                        ctx.moveTo(ox, oy + brickH * k);
+                        ctx.lineTo(ox + obs.w, oy + brickH * k);
+                        ctx.stroke();
+                    }
+                    ctx.beginPath();
+                    ctx.moveTo(ox + obs.w * 0.4, oy);
+                    ctx.lineTo(ox + obs.w * 0.4, oy + brickH);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(ox + obs.w * 0.7, oy + brickH);
+                    ctx.lineTo(ox + obs.w * 0.7, oy + brickH * 2);
+                    ctx.stroke();
+                } else {
+                    ctx.fillStyle = "#a06030";
+                    ctx.fillRect(ox, oy, obs.w, obs.h);
+                    ctx.fillStyle = "#c08050";
+                    ctx.fillRect(ox, oy, obs.w, obs.h * 0.25);
+                    ctx.fillStyle = "#704020";
+                    ctx.fillRect(ox, oy + obs.h - 8, obs.w, 8);
+                    ctx.strokeStyle = "#603015";
+                    ctx.lineWidth = 3;
+                    ctx.strokeRect(ox + 2, oy + 2, obs.w - 4, obs.h - 4);
+                    var plankH = obs.h / 4;
+                    ctx.lineWidth = 1.5;
+                    for (var k = 1; k < 4; k++) {
+                        ctx.beginPath();
+                        ctx.moveTo(ox + 3, oy + plankH * k);
+                        ctx.lineTo(ox + obs.w - 3, oy + plankH * k);
+                        ctx.stroke();
+                    }
+                }
+                if (obs.hp < obs.maxHp) {
+                    ctx.fillStyle = "rgba(0,0,0,0.5)";
+                    ctx.fillRect(ox, oy - 8, obs.w, 4);
+                    ctx.fillStyle = obs.type === "stone" ? "#aaa" : "#d08040";
+                    ctx.fillRect(ox, oy - 8, obs.w * (obs.hp / obs.maxHp), 4);
+                }
+            }
+
+            // ---- 子弹绘制 ----
+            for (var i = 0; i < bullets.length; i++) {
+                var b = bullets[i];
+                ctx.fillStyle = b.color;
+                ctx.beginPath();
+                ctx.arc(b.x - camera.x, b.y - camera.y, b.size, 0, Math.PI * 2);
+                ctx.fill();
+                if (Math.random() > 0.4) addParticle(b.x, b.y, "fire");
+            }
+
+            // ---- 榴弹绘制 ----
+            for (var i = 0; i < grenades.length; i++) {
+                var g = grenades[i];
+                var gx = g.x - camera.x;
+                var gy = g.y - camera.y;
+                ctx.save();
+                ctx.translate(gx, gy);
+                ctx.rotate(g.rot);
+                ctx.fillStyle = "#333";
+                ctx.beginPath();
+                ctx.arc(0, 0, g.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = "#cc2222";
+                ctx.fillRect(-g.size, -3, g.size * 2, 6);
+                if (g.fuse < 40 && Math.floor(g.fuse / 4) % 2 === 0) {
+                    ctx.fillStyle = "#ff4400";
+                    ctx.beginPath();
+                    ctx.arc(0, -g.size - 3, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.restore();
+                if (!g.stuck && !g.stuckZombie) {
+                    for (var k = 0; k < 2; k++) addParticle(g.x, g.y, "smoke");
+                }
+            }
+
+            // ---- 爆炸特效 ----
+            for (var i = explosions.length - 1; i >= 0; i--) {
+                var e = explosions[i];
+                var progress = 1 - (e.life / e.maxLife);
+                var currentR = e.radius * (0.3 + progress * 0.7);
+                ctx.fillStyle = "rgba(255, 100, 0, " + (0.4 * (1 - progress)) + ")";
+                ctx.beginPath();
+                ctx.arc(e.x - camera.x, e.y - camera.y, currentR, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = "rgba(255, 200, 0, " + (0.8 * (1 - progress)) + ")";
+                ctx.lineWidth = 6 * (1 - progress);
+                ctx.stroke();
+                e.life--;
+                if (e.life <= 0) explosions.splice(i, 1);
+            }
+
+            // ---- 僵尸 hive buff ----
+            for (var i = 0; i < zombies.length; i++) zombies[i].hiveBuff = false;
+            for (var i = 0; i < zombies.length; i++) {
+                if (zombies[i].zType === 'hive') {
+                    for (var j = 0; j < zombies.length; j++) {
+                        if (Math.hypot(zombies[j].x - zombies[i].x, zombies[j].y - zombies[i].y) < 200) {
+                            zombies[j].hiveBuff = true;
+                        }
+                    }
+                }
+            }
+
+            // ---- 僵尸更新 ----
+            for (var i = 0; i < zombies.length; i++) {
+                var z = zombies[i];
+                if (z.spawnAlpha < 1.0) {
+                    z.spawnAlpha += 0.05;
+                    if (z.spawnAlpha > 1.0) z.spawnAlpha = 1.0;
+                }
+
+                z.x += z.kbVx;
+                z.y += z.kbVy;
+                z.kbVx *= 0.85;
+                z.kbVy *= 0.85;
+
+                var dx = player.x - z.x;
+                var dy = player.y - z.y;
+                var d = Math.hypot(dx, dy);
+
+                if (d > 0) {
+                    var actualSpeed = z.speed * (z.hiveBuff ? 1.5 : 1.0);
+                    var moveX = dx / d * actualSpeed;
+                    var moveY = dy / d * actualSpeed;
+
+                    var newX = z.x + moveX;
+                    var pushX = resolveObstacleCollision(newX, z.y, z.size * 0.75);
+                    z.x = newX + pushX.pushX;
+
+                    var newY = z.y + moveY;
+                    var pushY = resolveObstacleCollision(z.x, newY, z.size * 0.75);
+                    z.y = newY + pushY.pushY;
+
+                    if (pushX.pushX !== 0 || pushY.pushY !== 0) {
+                        z.stuckTimer++;
+                        if (z.stuckTimer > 30) {
+                            var sideAng = Math.atan2(dy, dx) + (Math.random() > 0.5 ? 0.8 : -0.8);
+                            z.x += Math.cos(sideAng) * actualSpeed * 0.5;
+                            z.y += Math.sin(sideAng) * actualSpeed * 0.5;
+                            z.stuckTimer = 0;
+                        }
+                    } else {
+                        z.stuckTimer = Math.max(0, z.stuckTimer - 1);
+                    }
+                }
+
+                z.armRot += z.armDir * (0.06 + (70 - z.size) * 0.001);
+
+                if (z.zType === 'bomber' && z.hp > 0) {
+                    if (d < 80) {
+                        playerHP -= 25;
+                        explosions.push({ x: z.x, y: z.y, radius: 150, life: 20, maxLife: 20 });
+                        for (var k = 0; k < 50; k++) addParticle(z.x, z.y, "fire");
+                        for (var k = 0; k < 30; k++) addParticle(z.x, z.y, "smoke");
+                        for (var k = 0; k < 10; k++) addParticle(z.x, z.y, "flash");
+                        z.hp = 0;
+                    }
+                }
+
+                if (d < z.size + player.size) {
+                    if (!showMode) {
+                        playerHP -= z.damage;
+                        hpDom.innerText = Math.floor(playerHP);
+                        for (var k = 0; k < Math.floor(6 + z.size * 0.1); k++) addParticle(player.x, player.y, "blood");
+                    }
+                }
+            }
+
+            // ---- 僵尸绘制 ----
+            for (var i = 0; i < zombies.length; i++) {
+                var z = zombies[i];
+                var sx = z.x - camera.x;
+                var sy = z.y - camera.y;
+
+                ctx.save();
+                ctx.translate(sx, sy);
+                ctx.globalAlpha = z.spawnAlpha * z.alpha;
+
+                if (z.zType === 'hive') {
+                    ctx.fillStyle = "rgba(255, 255, 0, 0.1)";
+                    ctx.beginPath();
+                    ctx.arc(0, 0, 200, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.strokeStyle = "rgba(255, 255, 0, 0.4)";
+                    ctx.setLineDash([10, 10]);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                }
+
+                ctx.fillStyle = "rgba(0,0,0,0.3)";
+                ctx.beginPath();
+                ctx.ellipse(0, z.size * 0.6, z.size * 0.8, z.size * 0.3, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                var bodyColor = z.color || ("rgb(" + (z.tier === "b" ? 120 : (z.tier === "m" ? 160 : 200)) + "," + (30 + z
+                    .shade) + ",30)");
+                ctx.fillStyle = bodyColor;
+                ctx.beginPath();
+                ctx.arc(0, 0, z.size * 0.78, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (z.zType === 'bomber') {
+                    ctx.fillStyle = (Math.floor(Date.now() / 100) % 2 === 0) ? "#ff0000" : "#aa00ff";
+                    ctx.beginPath();
+                    ctx.arc(0, 0, z.size * 0.4, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                var spotCnt = z.tier === "b" ? 4 : (z.tier === "m" ? 2 : 1);
+                ctx.fillStyle = "#110000";
+                for (var k = 0; k < spotCnt; k++) {
+                    var ang = (k / spotCnt) * Math.PI * 2 + z.shade;
+                    var dist = z.size * 0.35;
+                    ctx.beginPath();
+                    ctx.arc(Math.cos(ang) * dist, Math.sin(ang) * dist, z.size * 0.15, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                var eyeSize = z.size * 0.12;
+                ctx.fillStyle = "#ff0000";
+                ctx.shadowColor = "#ff0000";
+                ctx.shadowBlur = z.tier === "b" ? 12 : 6;
+                ctx.beginPath();
+                ctx.arc(-z.size * 0.28, -z.size * 0.18, eyeSize, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(z.size * 0.22, -z.size * 0.22, eyeSize, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                var armThick = z.size * 0.2;
+                var armLen = z.size * 0.55;
+                ctx.fillStyle = "#440808";
+
+                ctx.save();
+                ctx.rotate(z.armRot);
+                ctx.fillRect(z.size * 0.4, -armThick / 2, armLen, armThick);
+                ctx.beginPath();
+                ctx.arc(z.size * 0.4 + armLen, 0, armThick * 0.8, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+
+                ctx.save();
+                ctx.rotate(-z.armRot);
+                ctx.fillRect(-z.size * 0.9, -armThick / 2, armLen, armThick);
+                ctx.beginPath();
+                ctx.arc(-z.size * 0.9, 0, armThick * 0.8, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+
+                if (z.hp < z.maxHp) {
+                    var bw = z.size * 1.4;
+                    var bh = 4 + (z.size - 20) * 0.05;
+                    ctx.fillStyle = "#300";
+                    ctx.fillRect(-bw / 2, -z.size - 14, bw, bh);
+                    ctx.fillStyle = "#f33";
+                    ctx.fillRect(-bw / 2, -z.size - 14, bw * (z.hp / z.maxHp), bh);
+                }
+
+                ctx.globalAlpha = 1.0;
+                ctx.restore();
+            }
+            znumDom.innerText = zombies.length;
+
+            // ---- 粒子 ----
+            for (var i = particles.length - 1; i >= 0; i--) {
+                var p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                if (p.gravity) p.vy += p.gravity;
+                p.vx *= 0.96;
+                p.vy *= 0.96;
+                if (p.rotSpeed) p.rotation += p.rotSpeed;
+                p.life--;
+                if (p.type === "smoke") p.size *= 0.96;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            for (var i = 0; i < particles.length; i++) {
+                var p = particles[i];
+                ctx.globalAlpha = p.life / p.maxLife;
+                ctx.fillStyle = p.color;
+                if (p.rotation !== undefined) {
+                    ctx.save();
+                    ctx.translate(p.x - camera.x, p.y - camera.y);
+                    ctx.rotate(p.rotation);
+                    ctx.fillRect(-p.size, -p.size * 0.4, p.size * 2, p.size * 0.8);
+                    ctx.restore();
+                } else {
+                    ctx.beginPath();
+                    ctx.arc(p.x - camera.x, p.y - camera.y, p.size, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+            ctx.globalAlpha = 1;
+
+            // ---- 玩家绘制 (优化版) ----
+            var px = player.x - camera.x;
+            var py = player.y - camera.y;
+            var walkOffset = Math.sin(player.walkCycle) * 2;
+
+            ctx.fillStyle = "rgba(0,0,0,0.3)";
+            ctx.beginPath();
+            ctx.ellipse(px, py + player.size * 0.7, player.size * 0.9, player.size * 0.35, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.save();
+            ctx.translate(px, py + walkOffset);
+            ctx.rotate(player.angle);
+
+            ctx.fillStyle = "#2a2a2a";
+            ctx.fillRect(-player.size * 1.1, -player.size * 0.6, player.size * 0.6, player.size * 1.2);
+            ctx.fillStyle = "#1a1a1a";
+            ctx.fillRect(-player.size * 1.1, -player.size * 0.6, player.size * 0.6, player.size * 0.3);
+
+            ctx.fillStyle = "#1e4d2b";
+            ctx.beginPath();
+            ctx.arc(0, 0, player.size, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "#2d6a3b";
+            ctx.fillRect(-player.size * 0.5, -player.size * 0.8, player.size * 1.0, player.size * 1.6);
+            ctx.strokeStyle = "#11331a";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-player.size * 0.5, -player.size * 0.8, player.size * 1.0, player.size * 1.6);
+
+            ctx.fillStyle = "#3a5a40";
+            ctx.fillRect(player.size * 0.1, -player.size * 0.6, player.size * 0.3, player.size * 0.4);
+            ctx.fillRect(player.size * 0.1, player.size * 0.2, player.size * 0.3, player.size * 0.4);
+
+            ctx.fillStyle = "#3b5249";
+            ctx.beginPath();
+            ctx.arc(player.size * 0.3, 0, player.size * 0.65, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#22332a";
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.fillStyle = "#000";
+            ctx.fillRect(player.size * 0.4, -player.size * 0.3, player.size * 0.4, player.size * 0.6);
+            ctx.fillStyle = "#00ffcc";
+            ctx.fillRect(player.size * 0.45, -player.size * 0.2, player.size * 0.3, player.size * 0.4);
+            ctx.shadowColor = "#00ffcc";
+            ctx.shadowBlur = 8;
+            ctx.fillRect(player.size * 0.45, -player.size * 0.2, player.size * 0.3, player.size * 0.4);
+            ctx.shadowBlur = 0;
+
+            ctx.fillStyle = "#1e4d2b";
+            ctx.beginPath();
+            ctx.arc(player.size * 0.2, player.size * 0.5, player.size * 0.25, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "#222";
+            ctx.fillRect(player.size * 0.4, -player.size * 0.2, player.size * 1.2, player.size * 0.4);
+            ctx.fillStyle = "#444";
+            ctx.fillRect(player.size * 1.2, -player.size * 0.1, player.size * 0.6, player.size * 0.2);
+            ctx.fillStyle = "#333";
+            ctx.fillRect(player.size * 0.7, player.size * 0.1, player.size * 0.2, player.size * 0.3);
+            ctx.fillStyle = "#111";
+            ctx.fillRect(player.size * 0.8, -player.size * 0.35, player.size * 0.3, player.size * 0.15);
+
+            ctx.fillStyle = "#1e4d2b";
+            ctx.beginPath();
+            ctx.arc(player.size * 0.5, -player.size * 0.3, player.size * 0.25, 0, Math.PI * 2);
+            ctx.fill();
+
+            if (mouseDown && Date.now() - lastShot < 50) {
+                ctx.fillStyle = "#ffaa00";
+                ctx.beginPath();
+                ctx.moveTo(player.size * 1.8, 0);
+                ctx.lineTo(player.size * 2.2, -player.size * 0.2);
+                ctx.lineTo(player.size * 2.4, 0);
+                ctx.lineTo(player.size * 2.2, player.size * 0.2);
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            ctx.restore();
+
+            // ---- 模式指示 ----
+            if (autoMode && zombies.length > 0 && !showMode) {
+                var info = analyzeBattle();
+                if (info && info.nearest) {
+                    var zsx = info.nearest.x - camera.x;
+                    var zsy = info.nearest.y - camera.y;
+                    ctx.strokeStyle = "rgba(0,255,136,0.3)";
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash([8, 8]);
+                    ctx.beginPath();
+                    ctx.moveTo(px, py);
+                    ctx.lineTo(zsx, zsy);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    ctx.strokeStyle = "#00ff88";
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(zsx, zsy, info.nearest.size + 8, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+                var arrowLen = 45;
+                var ax = px + Math.cos(autoMoveAngle) * arrowLen;
+                var ay = py + Math.sin(autoMoveAngle) * arrowLen;
+                ctx.strokeStyle = "rgba(0,200,255,0.7)";
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(px, py);
+                ctx.lineTo(ax, ay);
+                ctx.stroke();
+                var headLen = 12;
+                var headAng = 0.5;
+                ctx.beginPath();
+                ctx.moveTo(ax, ay);
+                ctx.lineTo(ax - Math.cos(autoMoveAngle - headAng) * headLen, ay - Math.sin(autoMoveAngle - headAng) *
+                    headLen);
+                ctx.moveTo(ax, ay);
+                ctx.lineTo(ax - Math.cos(autoMoveAngle + headAng) * headLen, ay - Math.sin(autoMoveAngle + headAng) *
+                    headLen);
+                ctx.stroke();
+            }
+
+            if (killMode) {
+                ctx.strokeStyle = "rgba(255,50,50,0.45)";
+                ctx.lineWidth = 3;
+                ctx.setLineDash([6, 6]);
+                ctx.beginPath();
+                ctx.arc(px, py, player.size + 16, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = "rgba(255,50,50,0.95)";
+                ctx.font = "bold 14px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("💀 击杀模式", px, py - 48);
+            }
+
+            if (showMode) {
+                ctx.strokeStyle = "rgba(255,100,255,0.5)";
+                ctx.lineWidth = 2;
+                ctx.setLineDash([4, 6]);
+                ctx.beginPath();
+                ctx.arc(px, py, 100, showAngle - 0.4, showAngle + 0.4);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.strokeStyle = "rgba(255,200,255,0.35)";
+                ctx.lineWidth = 4;
+                ctx.beginPath();
+                ctx.arc(px, py, player.size + 12, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = "rgba(255,100,255,0.95)";
+                ctx.font = "bold 16px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("🎭 表演模式(无敌)", px, py - 52);
+            }
+
+            // ---- 指挥官UI ----
+            if (commanderMode) {
+                var cardW = 70,
+                    cardH = 90;
+                var startX = canvas.width / 2 - (commanderCards.length * (cardW + 6)) / 2;
+                var startY = canvas.height - cardH - 16;
+                for (var i = 0; i < commanderCards.length; i++) {
+                    var card = commanderCards[i];
+                    var cx = startX + i * (cardW + 6);
+                    var cy = startY;
+                    ctx.fillStyle = i === selectedCard ? "rgba(255, 200, 0, 0.4)" : "rgba(0, 0, 0, 0.7)";
+                    ctx.fillRect(cx, cy, cardW, cardH);
+                    ctx.strokeStyle = i === selectedCard ? "#ffdd00" : "#555";
+                    ctx.lineWidth = i === selectedCard ? 3 : 1;
+                    ctx.strokeRect(cx, cy, cardW, cardH);
+                    ctx.fillStyle = card.color;
+                    ctx.beginPath();
+                    ctx.arc(cx + cardW / 2, cy + 30, 16, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.fillStyle = "#fff";
+                    ctx.font = "bold 11px Arial";
+                    ctx.textAlign = "center";
+                    ctx.fillText(card.name, cx + cardW / 2, cy + 70);
+                    ctx.fillStyle = "#aaa";
+                    ctx.font = "10px Arial";
+                    ctx.fillText("[" + (i === 0 ? "Q" : i === 1 ? "W" : i === 2 ? "E" : i === 3 ? "R" : "T") + "]",
+                        cx + cardW / 2, cy + 84);
+                }
+
+                ctx.globalAlpha = 0.5;
+                var canPlace = commanderMode;
+                ctx.fillStyle = canPlace ? "#00ff00" : "#ff0000";
+                ctx.beginPath();
+                ctx.arc(realMouseX, realMouseY, commanderCards[selectedCard].size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+
+                ctx.fillStyle = "rgba(255, 170, 0, 0.95)";
+                ctx.font = "bold 14px Arial";
+                ctx.textAlign = "center";
+                ctx.fillText("👹 指挥官 (点击放置 | 滚轮切换)", canvas.width / 2, startY - 12);
+            }
+
+            // ---- 血量归零 ----
+            if (playerHP <= 0 && !showMode) {
+                var msg = "你被僵尸淹没了！";
+                if (commanderMode) msg = "👹 指挥官胜利！AI主角被尸潮吞噬了！";
+                else if (killMode) msg = "💀 击杀模式也扛不住啦！虽然射速快但僵尸太多了！";
+                else if (autoMode) msg = "🤖 自动模式也扛不住啦～AI已经很努力了！";
+                alert(msg + "\n分数：" + score);
+                score = 0;
+                playerHP = 100;
+                zombies = [];
+                bullets = [];
+                particles = [];
+                grenades = [];
+                meteors = [];
+                explosions = [];
+                obstacleCache = {};
+                scoreDom.innerText = "0";
+                hpDom.innerText = "100";
+                player.x = 0;
+                player.y = 0;
+                camera.x = 0;
+                camera.y = 0;
+                autoMode = false;
+                killMode = false;
+                showMode = false;
+                commanderMode = false;
+                updateModeUI();
+                updateModeDisplay();
+                selWeapon(0);
+            }
+
+            // ---- 更新HP显示 ----
+            hpDom.innerText = Math.floor(playerHP);
+
+            requestAnimationFrame(loop);
+        }
+
+        // ============================================================
+        //  11. 启动
+        // ============================================================
+        // 初始化摇杆位置
+        setTimeout(updateJoystickPos, 100);
+        loop();
+
+        // 窗口改变时更新摇杆位置
+        window.addEventListener('resize', function () {
+            resize();
+            updateJoystickPos();
+        });
+
+        console.log('🎯 触屏射击游戏已启动！');
+        console.log('📱 左侧摇杆移动 | 右侧触摸瞄准+射击');
+        console.log('🔫 底部切换武器 | 模式按钮切换玩法');
+    </script>
+</body>
+
+</html>

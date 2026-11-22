@@ -1,0 +1,176 @@
+/* ============================================================
+   schedule_creator_style.qss
+   课表录入窗口专用样式
+   ============================================================ */
+
+QDialog {
+    background-color: #f5f7fa;
+}
+
+/* 标题栏（BaseWindow 已经定义，这里覆盖部分） */
+#custom_title_bar {
+    background-color: #4a90d9;
+    border-radius: 8px 8px 0 0;
+}
+#custom_title_bar QLabel {
+    color: white;
+    font-size: 16px;
+    font-weight: bold;
+}
+#custom_title_bar QPushButton {
+    background-color: rgba(255,255,255,0.2);
+    color: white;
+    border-radius: 4px;
+    padding: 4px 8px;
+}
+#custom_title_bar QPushButton:hover {
+    background-color: rgba(255,255,255,0.4);
+}
+
+/* 滚动区域 */
+QScrollArea {
+    border: none;
+    background-color: transparent;
+}
+QScrollBar:vertical {
+    width: 12px;
+    background: #e0e4e8;
+    border-radius: 6px;
+}
+QScrollBar::handle:vertical {
+    background: #4a90d9;
+    border-radius: 6px;
+    min-height: 30px;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0;
+}
+
+/* 卡片区域 */
+.card {
+    background-color: white;
+    border-radius: 10px;
+    padding: 20px;
+    margin: 10px 0;
+    border: 1px solid #dce1e8;
+}
+
+.card-title {
+    font-size: 18px;
+    font-weight: bold;
+    color: #2c3e50;
+    padding-bottom: 12px;
+    border-bottom: 2px solid #4a90d9;
+    margin-bottom: 16px;
+}
+
+/* 表单控件 */
+QLabel {
+    color: #2c3e50;
+    font-size: 14px;
+}
+QLineEdit, QComboBox, QDateEdit, QTimeEdit {
+    background-color: white;
+    border: 1px solid #bcc3cd;
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 14px;
+    min-height: 28px;
+}
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QTimeEdit:focus {
+    border-color: #4a90d9;
+    outline: none;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+}
+QComboBox::down-arrow {
+    image: none;
+    border-left: 5px solid transparent;
+    border-right: 5px solid transparent;
+    border-top: 5px solid #4a90d9;
+    margin-right: 6px;
+}
+
+/* 按钮 */
+QPushButton {
+    background-color: #4a90d9;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 20px;
+    font-size: 14px;
+    font-weight: bold;
+}
+QPushButton:hover {
+    background-color: #357abd;
+}
+QPushButton:pressed {
+    background-color: #2a6bb0;
+}
+QPushButton:disabled {
+    background-color: #a0b8d0;
+    color: #e0e8f0;
+}
+
+QPushButton[role="secondary"] {
+    background-color: #e8edf2;
+    color: #2c3e50;
+}
+QPushButton[role="secondary"]:hover {
+    background-color: #d5dde5;
+}
+QPushButton[role="danger"] {
+    background-color: #e74c3c;
+}
+QPushButton[role="danger"]:hover {
+    background-color: #c0392b;
+}
+QPushButton[role="success"] {
+    background-color: #27ae60;
+}
+QPushButton[role="success"]:hover {
+    background-color: #1e8449;
+}
+
+/* 课程表网格 */
+QTableWidget {
+    background-color: white;
+    border: 1px solid #dce1e8;
+    border-radius: 6px;
+    gridline-color: #e8ecf0;
+}
+QTableWidget::item {
+    padding: 4px 8px;
+}
+QTableWidget::item:selected {
+    background-color: #e0f0ff;
+}
+QHeaderView::section {
+    background-color: #f0f3f7;
+    color: #2c3e50;
+    font-weight: bold;
+    padding: 6px 8px;
+    border: 1px solid #dce1e8;
+}
+
+/* 删除按钮（小） */
+QPushButton[role="mini"] {
+    background-color: #e74c3c;
+    color: white;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 12px;
+    min-width: 24px;
+}
+QPushButton[role="mini"]:hover {
+    background-color: #c0392b;
+}
+
+/* 底部按钮区域 */
+.bottom-bar {
+    background-color: white;
+    border-top: 1px solid #dce1e8;
+    padding: 12px 20px;
+}

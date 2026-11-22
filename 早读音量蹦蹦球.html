@@ -1,0 +1,1074 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>🎐 音浪粒子 · 风铃弹球</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            background: #0f0a1a;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            font-family: 'Segoe UI', 'PingFang SC', sans-serif;
+        }
+
+        #app {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            background: radial-gradient(ellipse at center bottom, #1a1430 0%, #0f0a1a 80%);
+        }
+
+        #canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .header {
+            position: absolute;
+            top: 18px;
+            left: 50%;
+            transform: translateX(-50%);
+            text-align: center;
+            pointer-events: none;
+            z-index: 11;
+        }
+
+        .header h1 {
+            font-size: clamp(22px, 4.5vw, 48px);
+            font-weight: 800;
+            background: linear-gradient(135deg, #f9d976, #f39c12);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            filter: drop-shadow(0 0 30px rgba(243, 156, 18, 0.3));
+            letter-spacing: 2px;
+        }
+
+        .header .sub {
+            font-size: clamp(11px, 1.2vw, 18px);
+            color: rgba(255, 255, 255, 0.4);
+            letter-spacing: 3px;
+            margin-top: 2px;
+            font-weight: 300;
+        }
+
+        .dashboard {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(8px);
+            padding: 10px 16px 12px;
+            border-radius: 16px;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+            min-width: 150px;
+            z-index: 11;
+        }
+
+        .row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            justify-content: space-between;
+        }
+
+        .row .label {
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .row .value {
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            text-align: right;
+        }
+
+        .value.vol {
+            color: #fff;
+            font-size: 16px;
+            min-width: 40px;
+            background: linear-gradient(135deg, #f9d976, #f39c12);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .value.energy {
+            color: #f9d976;
+            font-size: 14px;
+            min-width: 30px;
+        }
+
+        .value.rhythm {
+            color: #a29bfe;
+            font-size: 14px;
+            min-width: 30px;
+        }
+
+        .bar-wrap {
+            width: 100%;
+            height: 5px;
+            background: rgba(255, 255, 255, 0.12);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        .bar-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: 10px;
+            background: linear-gradient(90deg, #f9d976, #f39c12, #e74c3c);
+            transition: width 0.08s ease-out;
+        }
+
+        .energy-bar {
+            width: 100%;
+            height: 4px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            overflow: hidden;
+            margin-top: 2px;
+        }
+
+        .energy-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: 6px;
+            background: linear-gradient(90deg, #f9d976, #f39c12, #e74c3c);
+            transition: width 0.15s ease;
+        }
+
+        .rhythm-indicator {
+            border-top: 1px solid rgba(255, 255, 255, 0.06);
+            padding-top: 6px;
+            margin-top: 2px;
+            width: 100%;
+        }
+
+        .status-msg {
+            position: absolute;
+            bottom: 100px;
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: none;
+            font-size: clamp(20px, 3.5vw, 44px);
+            font-weight: 700;
+            color: rgba(255, 255, 255, 0.85);
+            text-shadow: 0 0 40px rgba(243, 156, 18, 0.25);
+            text-align: center;
+            background: rgba(0, 0, 0, 0.35);
+            backdrop-filter: blur(6px);
+            padding: 12px 32px;
+            border-radius: 60px;
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            opacity: 0;
+            transition: opacity 0.5s ease, transform 0.5s ease;
+            transform: translateX(-50%) translateY(12px);
+            white-space: nowrap;
+            letter-spacing: 1px;
+            z-index: 11;
+        }
+
+        .status-msg.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
+        .status-msg .emoji {
+            margin-right: 10px;
+        }
+
+        .scoreboard {
+            position: absolute;
+            bottom: 170px;
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: none;
+            display: flex;
+            gap: 30px;
+            background: rgba(0, 0, 0, 0.3);
+            backdrop-filter: blur(6px);
+            padding: 8px 24px;
+            border-radius: 40px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            opacity: 0;
+            transition: opacity 0.6s ease;
+            z-index: 11;
+        }
+
+        .scoreboard.show {
+            opacity: 1;
+        }
+
+        .score-item {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 14px;
+            font-weight: 400;
+        }
+
+        .score-item .num {
+            font-size: 22px;
+            font-weight: 700;
+            color: #f9d976;
+            background: linear-gradient(135deg, #f9d976, #f39c12);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        .score-item .num.high {
+            color: #f87171;
+            background: linear-gradient(135deg, #f87171, #ef4444);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        #start-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: auto;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(10, 10, 26, 0.7);
+            backdrop-filter: blur(8px);
+            transition: opacity 0.8s ease;
+            cursor: pointer;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        #start-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #start-overlay .big-icon {
+            font-size: 72px;
+            animation: float 2s ease-in-out infinite;
+        }
+
+        #start-overlay .hint {
+            color: #fff;
+            font-size: 28px;
+            font-weight: 600;
+            text-shadow: 0 0 30px rgba(243, 156, 18, 0.3);
+            letter-spacing: 2px;
+        }
+
+        #start-overlay .sub-hint {
+            color: rgba(255, 255, 255, 0.4);
+            font-size: 16px;
+            font-weight: 300;
+        }
+
+        @keyframes float {
+
+            0%,
+            100% {
+                transform: translateY(0);
+            }
+
+            50% {
+                transform: translateY(-16px);
+            }
+        }
+
+        .footer-tip {
+            position: absolute;
+            bottom: 28px;
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: none;
+            color: rgba(255, 255, 255, 0.15);
+            font-size: 12px;
+            letter-spacing: 2px;
+            font-weight: 300;
+            text-align: center;
+            background: rgba(0, 0, 0, 0.2);
+            padding: 6px 20px;
+            border-radius: 30px;
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            z-index: 11;
+        }
+
+        @media (max-width: 640px) {
+            .dashboard {
+                top: 12px;
+                right: 12px;
+                padding: 8px 12px 10px;
+                min-width: 110px;
+            }
+
+            .row .value.vol {
+                font-size: 14px;
+                min-width: 32px;
+            }
+
+            .row .label {
+                font-size: 10px;
+            }
+
+            .row .value.energy,
+            .row .value.rhythm {
+                font-size: 12px;
+            }
+
+            .header {
+                top: 12px;
+            }
+
+            .status-msg {
+                bottom: 80px;
+                padding: 8px 18px;
+                font-size: clamp(16px, 4vw, 26px);
+                white-space: normal;
+            }
+
+            .scoreboard {
+                bottom: 130px;
+                padding: 6px 16px;
+                gap: 16px;
+                flex-wrap: wrap;
+                justify-content: center;
+            }
+
+            .score-item {
+                font-size: 12px;
+            }
+
+            .score-item .num {
+                font-size: 18px;
+            }
+
+            .footer-tip {
+                bottom: 16px;
+                font-size: 10px;
+                padding: 4px 14px;
+            }
+
+            #start-overlay .big-icon {
+                font-size: 48px;
+            }
+
+            #start-overlay .hint {
+                font-size: 20px;
+            }
+
+            #start-overlay .sub-hint {
+                font-size: 14px;
+            }
+        }
+
+        @media (max-width: 400px) {
+            .dashboard .bar-wrap {
+                display: none;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="app">
+        <canvas id="canvas"></canvas>
+        <div id="ui-overlay">
+            <div class="header">
+                <h1>🎐 音浪粒子 · 风铃弹球</h1>
+                <div class="sub">大声朗读 · 球群飞跃</div>
+            </div>
+            <div class="dashboard">
+                <div class="row"><span class="label">🌬️ 气流</span><span class="value vol" id="volumeValue">0%</span>
+                </div>
+                <div class="bar-wrap">
+                    <div class="bar-fill" id="volumeBar"></div>
+                </div>
+                <div class="row" style="margin-top:4px;"><span class="label">⚡ 能量</span><span class="value energy"
+                        id="energyValue">0</span></div>
+                <div class="energy-bar">
+                    <div class="energy-fill" id="energyFill"></div>
+                </div>
+                <div class="rhythm-indicator">
+                    <div class="row"><span class="label">🎵 节奏</span><span class="value rhythm"
+                            id="rhythmValue">0</span></div>
+                </div>
+            </div>
+            <div class="scoreboard" id="scoreboard">
+                <div class="score-item">🏆 得分 <span class="num" id="currentScore">0</span></div>
+                <div class="score-item">⭐ 最高 <span class="num high" id="highScore">0</span></div>
+            </div>
+            <div class="status-msg" id="statusMsg"><span class="emoji">🎐</span><span id="statusText">开始朗读</span></div>
+            <div class="footer-tip">⚡ 粒子风暴 · 风铃摇曳 · 球群起伏</div>
+        </div>
+        <div id="start-overlay">
+            <div class="big-icon">🎤</div>
+            <div class="hint">点击任意位置启动</div>
+            <div class="sub-hint">需要麦克风权限 · 自动适应环境</div>
+        </div>
+    </div>
+    <script>
+        (function () {
+            'use strict';
+
+            // ---------- DOM ----------
+            const canvas = document.getElementById('canvas');
+            const ctx = canvas.getContext('2d');
+            const overlay = document.getElementById('start-overlay');
+            const volumeValue = document.getElementById('volumeValue');
+            const volumeBar = document.getElementById('volumeBar');
+            const energyValue = document.getElementById('energyValue');
+            const energyFill = document.getElementById('energyFill');
+            const rhythmValue = document.getElementById('rhythmValue');
+            const statusMsg = document.getElementById('statusMsg');
+            const statusText = document.getElementById('statusText');
+            const currentScoreEl = document.getElementById('currentScore');
+            const highScoreEl = document.getElementById('highScore');
+            const scoreboard = document.getElementById('scoreboard');
+
+            // ---------- 尺寸 ----------
+            let W, H, groundY;
+            const BASE_RATIO = 0.35; // 基准高度在屏幕1/3左右
+            const MAX_OFFSET_RATIO = 0.40; // 最大额外升高占屏幕比例
+            function resize() {
+                W = canvas.width = window.innerWidth;
+                H = canvas.height = window.innerHeight;
+                groundY = H - 40;
+                if (balls.length) {
+                    for (const b of balls) {
+                        b.baseY = groundY * (1 - BASE_RATIO) + b.radius * 0.3;
+                        b.x = Math.max(b.radius, Math.min(W - b.radius, b.x));
+                    }
+                }
+            }
+            window.addEventListener('resize', resize);
+
+            // ---------- 物理参数 ----------
+            const GRAVITY = 0.08;
+            const DAMPING = 0.88;          // 阻尼小一点更活泼
+            const SPRING_K = 0.10;         // 弹性很强，快速响应
+
+            // ---------- 创建球体 ----------
+            const BALL_COUNT = 70;
+            const colorPalette = [
+                { h: 340, s: 75, l: 65 }, // 粉红
+                { h: 10, s: 80, l: 60 }, // 珊瑚
+                { h: 45, s: 90, l: 60 }, // 金黄
+                { h: 120, s: 65, l: 55 }, // 薄荷
+                { h: 190, s: 75, l: 60 }, // 天蓝
+                { h: 260, s: 70, l: 65 }, // 淡紫
+                { h: 320, s: 65, l: 60 }, // 粉紫
+                { h: 30, s: 85, l: 55 }, // 橙黄
+                { h: 80, s: 65, l: 55 }, // 嫩绿
+                { h: 210, s: 80, l: 60 }, // 湖蓝
+            ];
+            let balls = [];
+
+            function createBalls() {
+                balls = [];
+                for (let i = 0; i < BALL_COUNT; i++) {
+                    const radius = 6 + Math.random() * 24;
+                    const hue = colorPalette[i % colorPalette.length].h + (Math.random() - 0.5) * 18;
+                    const sat = colorPalette[i % colorPalette.length].s + (Math.random() - 0.5) * 12;
+                    const light = colorPalette[i % colorPalette.length].l + (Math.random() - 0.5) * 12;
+                    // 敏感度：小球高，大球低
+                    const sens = 1.4 - (radius - 6) / 24 * 0.9; // 0.5~1.4
+                    const x = radius + Math.random() * (W - 2 * radius);
+                    const baseY = groundY * (1 - BASE_RATIO) + radius * 0.3 + (Math.random() - 0.5) * 15;
+                    balls.push({
+                        x, y: baseY + (Math.random() - 0.5) * 20,
+                        radius,
+                        hue: (hue + 360) % 360,
+                        sat: Math.min(100, Math.max(50, sat)),
+                        light: Math.min(80, Math.max(40, light)),
+                        vx: (Math.random() - 0.5) * 0.2,
+                        vy: (Math.random() - 0.5) * 0.1,
+                        sensitivity: sens,
+                        baseY: baseY,
+                        phase: Math.random() * Math.PI * 2,
+                        targetY: baseY,
+                    });
+                }
+                // 打乱
+                for (let i = balls.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [balls[i], balls[j]] = [balls[j], balls[i]];
+                }
+            }
+
+            // ---------- 粒子系统 ----------
+            let particles = [];
+            function emitParticles(x, y, color, speed, count, sizeRange) {
+                for (let i = 0; i < count; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const spd = speed * (0.4 + Math.random() * 0.8);
+                    const size = sizeRange[0] + Math.random() * (sizeRange[1] - sizeRange[0]);
+                    particles.push({
+                        x, y,
+                        vx: Math.cos(angle) * spd * (0.5 + Math.random() * 0.8),
+                        vy: Math.sin(angle) * spd * (0.5 + Math.random() * 0.8) - 0.5,
+                        radius: size,
+                        hue: color.h,
+                        sat: color.s,
+                        light: color.l + 20,
+                        life: 1.0,
+                        decay: 0.006 + Math.random() * 0.015,
+                    });
+                }
+            }
+
+            // ---------- 音频 ----------
+            let audioCtx = null, analyser = null, dataArray = null;
+            let isAudioReady = false;
+            let audioInitAttempted = false;
+            let rawVolume = 0;
+
+            // ---------- 自适应校准 ----------
+            const HISTORY_LEN = 150;
+            let volumeHistory = [];
+            let baseline = 0.05;
+            let calibratedVolume = 0;        // 瞬时有效音量
+            let integralVolume = 0;          // 气流强度（上升快，下降慢）
+            const INTEGRAL_RISE = 0.65;      // 上升速度极快
+            const INTEGRAL_DECAY = 0.04;     // 下降速度适中
+
+            function updateBaseline(raw) {
+                volumeHistory.push(raw);
+                if (volumeHistory.length > HISTORY_LEN) volumeHistory.shift();
+                if (volumeHistory.length > 20) {
+                    const sorted = [...volumeHistory].sort((a, b) => a - b);
+                    const trim = Math.floor(sorted.length * 0.1);
+                    const trimmed = sorted.slice(trim, sorted.length - trim);
+                    baseline = trimmed.reduce((a, b) => a + b, 0) / trimmed.length;
+                    baseline = Math.max(0.02, baseline);
+                }
+            }
+
+            function getCalibrated(raw) {
+                let diff = raw - baseline;
+                if (diff < 0) diff = 0;
+                let mapped = Math.pow(diff * 3.0, 1.2);
+                return Math.min(1, Math.max(0, mapped));
+            }
+
+            function updateIntegral(calib) {
+                if (calib > integralVolume) {
+                    integralVolume += (calib - integralVolume) * INTEGRAL_RISE;
+                } else {
+                    integralVolume += (calib - integralVolume) * INTEGRAL_DECAY;
+                }
+                integralVolume = Math.max(0, Math.min(1, integralVolume));
+            }
+
+            // ---------- 激励系统 ----------
+            let energy = 0;
+            const ENERGY_DECAY = 0.10;
+            const ENERGY_GAIN = 1.2;
+            let currentScore = 0;
+            let highScore = parseInt(localStorage.getItem('readAloudHighScore')) || 0;
+            highScoreEl.textContent = highScore;
+
+            let rhythmAccum = 0;
+            let prevCalib = 0;
+            let focusTime = 0;
+            let isFocusing = false;
+            const FOCUS_THRESHOLD = 0.15;
+
+            function triggerCelebration() {
+                // 大量粒子礼花
+                for (let i = 0; i < 250; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 3 + Math.random() * 9;
+                    const hue = Math.random() * 360;
+                    particles.push({
+                        x: W / 2 + (Math.random() - 0.5) * 250,
+                        y: groundY * (1 - BASE_RATIO) - 20,
+                        vx: Math.cos(angle) * speed * (0.4 + Math.random() * 0.8),
+                        vy: Math.sin(angle) * speed * (0.4 + Math.random() * 0.8) - 3,
+                        radius: 3 + Math.random() * 7,
+                        hue: hue,
+                        sat: 80,
+                        light: 60,
+                        life: 1,
+                        decay: 0.003 + Math.random() * 0.01,
+                    });
+                }
+                currentScore += 15;
+                if (currentScore > highScore) {
+                    highScore = currentScore;
+                    localStorage.setItem('readAloudHighScore', String(highScore));
+                    highScoreEl.textContent = highScore;
+                }
+                currentScoreEl.textContent = currentScore;
+                scoreboard.classList.add('show');
+                setTimeout(() => scoreboard.classList.remove('show'), 4000);
+                showStatus('🎉 能量爆发！+15分', '🎉', 3000);
+            }
+
+            function addScore(points, msg = '') {
+                currentScore += points;
+                if (currentScore > highScore) {
+                    highScore = currentScore;
+                    localStorage.setItem('readAloudHighScore', String(highScore));
+                    highScoreEl.textContent = highScore;
+                }
+                currentScoreEl.textContent = currentScore;
+                if (msg) showStatus(msg, '✨', 1200);
+                scoreboard.classList.add('show');
+                clearTimeout(scoreboard._hide);
+                scoreboard._hide = setTimeout(() => scoreboard.classList.remove('show'), 2000);
+            }
+
+            // ---------- 状态提示 ----------
+            let statusTimeout = null;
+            function showStatus(text, emoji = '💡', duration = 2500) {
+                statusText.textContent = text;
+                document.querySelector('#statusMsg .emoji').textContent = emoji;
+                statusMsg.classList.add('show');
+                clearTimeout(statusTimeout);
+                statusTimeout = setTimeout(() => statusMsg.classList.remove('show'), duration);
+            }
+
+            let lastEncourage = '';
+            function updateEncouragement(vol) {
+                let text = '', emoji = '🎐';
+                if (vol < 0.04) { text = '开始朗读吧'; emoji = '🎐'; }
+                else if (vol < 0.12) { text = '再大声一点'; emoji = '🗣️'; }
+                else if (vol < 0.25) { text = '保持节奏'; emoji = '🔊'; }
+                else if (vol < 0.45) { text = '抑扬顿挫，很好'; emoji = '🌊'; }
+                else if (vol < 0.70) { text = '朗读有力，情感丰富'; emoji = '🎵'; }
+                else { text = '气势磅礴！'; emoji = '🌟'; }
+                if (text !== lastEncourage) {
+                    lastEncourage = text;
+                    showStatus(text, emoji, 2000);
+                }
+            }
+
+            // ---------- 物理更新 ----------
+            function updatePhysics() {
+                const calib = calibratedVolume;
+                updateIntegral(calib);
+                const flow = integralVolume; // 0~1 气流强度
+
+                // 能量
+                if (calib > 0.08) {
+                    energy = Math.min(100, energy + calib * ENERGY_GAIN);
+                } else {
+                    energy = Math.max(0, energy - ENERGY_DECAY);
+                }
+                energyValue.textContent = Math.round(energy);
+                energyFill.style.width = energy + '%';
+                if (energy >= 100) {
+                    energy = 0;
+                    triggerCelebration();
+                }
+
+                // 节奏分
+                const delta = Math.abs(calib - prevCalib);
+                prevCalib = calib;
+                if (calib > 0.05 && delta > 0.02) {
+                    rhythmAccum += delta * 2.5;
+                } else {
+                    rhythmAccum = Math.max(0, rhythmAccum - 0.025);
+                }
+                const rhythmDisplay = Math.min(100, rhythmAccum * 30);
+                rhythmValue.textContent = Math.round(rhythmDisplay);
+                if (rhythmAccum > 1.0) {
+                    rhythmAccum = 0;
+                    addScore(2, '🎶 节奏感 +2');
+                }
+
+                // 专注
+                if (calib > FOCUS_THRESHOLD) {
+                    if (!isFocusing) { isFocusing = true; focusTime = 0; }
+                    focusTime += 0.016;
+                    if (focusTime > 2.0 && focusTime < 2.1) addScore(3, '⏳ 专注朗读 +3');
+                    else if (focusTime > 5.0 && focusTime < 5.1) addScore(5, '🔥 持续专注 +5');
+                    else if (focusTime > 10.0 && focusTime < 10.1) addScore(8, '⚡ 朗读达人 +8');
+                } else {
+                    isFocusing = false;
+                    focusTime = 0;
+                }
+
+                updateEncouragement(calib);
+
+                // ---- 更新球体 ----
+                // 计算整体偏移：基准 + 气流 * 最大偏移
+                const maxOffset = MAX_OFFSET_RATIO * H;
+                const basePos = groundY * (1 - BASE_RATIO);
+
+                for (const b of balls) {
+                    // 目标高度 = 基准 + 气流 * 敏感度 * 最大偏移 + 个体微调
+                    const targetOffset = flow * b.sensitivity * maxOffset;
+                    // 个体随机偏移（让球错落）
+                    const individual = (b.radius / 30) * 6; // 大球稍高
+                    let targetY = basePos + targetOffset + individual - b.radius * 0.2;
+                    // 限制
+                    targetY = Math.max(b.radius + 5, Math.min(groundY - b.radius - 5, targetY));
+                    b.targetY = targetY;
+
+                    // 弹簧-阻尼
+                    const dy = b.targetY - b.y;
+                    const force = dy * SPRING_K;
+                    b.vy += force;
+                    b.vy += GRAVITY;
+                    b.vy *= DAMPING;
+                    // 限速
+                    const maxSpeed = 3.0;
+                    if (b.vy > maxSpeed) b.vy = maxSpeed;
+                    if (b.vy < -maxSpeed) b.vy = -maxSpeed;
+
+                    // 水平飘动
+                    b.vx += (Math.random() - 0.5) * 0.02;
+                    b.vx *= 0.98;
+
+                    b.x += b.vx;
+                    b.y += b.vy;
+
+                    // 边界
+                    if (b.x - b.radius < 0) { b.x = b.radius; b.vx *= -0.5; }
+                    else if (b.x + b.radius > W) { b.x = W - b.radius; b.vx *= -0.5; }
+                    if (b.y + b.radius > groundY) { b.y = groundY - b.radius; b.vy = 0; b.vx *= 0.95; }
+                    if (b.y - b.radius < 2) { b.y = 2 + b.radius; b.vy = 0; }
+
+                    // 自然浮动
+                    b.phase += 0.02;
+                    b.y += Math.sin(b.phase) * 0.3 * flow;
+
+                    // ---- 粒子发射 ----
+                    const speed = Math.abs(b.vy);
+                    if (speed > 0.5 && Math.random() < 0.5) {
+                        const count = Math.min(5, Math.floor(speed * 1.8) + 1);
+                        const sizeRange = [1.5, 3.5 + speed * 0.3];
+                        emitParticles(
+                            b.x + (Math.random() - 0.5) * b.radius * 0.4,
+                            b.y + (Math.random() - 0.5) * b.radius * 0.4,
+                            { h: b.hue, s: b.sat, l: b.light + 15 },
+                            speed * 1.5,
+                            count,
+                            sizeRange
+                        );
+                    }
+                }
+
+                // 更新粒子
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.vy += 0.04;
+                    p.life -= p.decay;
+                    if (p.life <= 0) {
+                        particles.splice(i, 1);
+                    }
+                }
+                if (particles.length > 1000) particles.splice(0, particles.length - 1000);
+            }
+
+            // ---------- 绘制 ----------
+            function draw() {
+                ctx.clearRect(0, 0, W, H);
+
+                // 背景光晕
+                const gradBg = ctx.createRadialGradient(W / 2, groundY * 0.3, 0, W / 2, groundY * 0.3, Math.max(W, H) * 0.7);
+                gradBg.addColorStop(0, 'rgba(50, 30, 80, 0.25)');
+                gradBg.addColorStop(1, 'rgba(10, 5, 20, 0)');
+                ctx.fillStyle = gradBg;
+                ctx.fillRect(0, 0, W, H);
+
+                // ---- 风铃 ----
+                const wind = integralVolume;
+                const numChimes = 14;
+                const topY = 30;
+                const spacing = Math.min(W, 650) / (numChimes + 1);
+                const startX = (W - spacing * (numChimes - 1)) / 2;
+
+                for (let i = 0; i < numChimes; i++) {
+                    const x = startX + i * spacing;
+                    const swingAngle = (i / numChimes) * Math.PI * 2 + Date.now() * 0.0012;
+                    const swing = Math.sin(swingAngle) * wind * 18;
+                    const chimeY = topY + 5 + Math.sin(swingAngle * 0.6 + 1.2) * 2;
+
+                    // 线
+                    ctx.beginPath();
+                    ctx.moveTo(x, topY);
+                    ctx.lineTo(x + swing * 0.6, chimeY + 22);
+                    ctx.strokeStyle = `rgba(255, 255, 255, ${0.2 + wind * 0.35})`;
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+
+                    // 珠
+                    const beadSize = 4 + wind * 4;
+                    const beadX = x + swing * 0.6;
+                    const beadY = chimeY + 22;
+                    const hue = (i * 30 + 200) % 360;
+                    const grad = ctx.createRadialGradient(beadX - 2, beadY - 2, 1, beadX, beadY, beadSize);
+                    grad.addColorStop(0, `hsla(${hue}, 85%, 70%, 0.9)`);
+                    grad.addColorStop(1, `hsla(${hue}, 75%, 40%, 0.7)`);
+                    ctx.beginPath();
+                    ctx.arc(beadX, beadY, beadSize, 0, Math.PI * 2);
+                    ctx.fillStyle = grad;
+                    ctx.shadowColor = `hsla(${hue}, 100%, 70%, ${0.4 * wind})`;
+                    ctx.shadowBlur = 20 * wind;
+                    ctx.fill();
+                    ctx.shadowBlur = 0;
+
+                    // 挂环
+                    ctx.beginPath();
+                    ctx.arc(x, topY, 3, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255,215,0,${0.2 + wind * 0.3})`;
+                    ctx.fill();
+                }
+
+                // ---- 粒子（画在球下方） ----
+                for (const p of particles) {
+                    ctx.globalAlpha = p.life * 0.8;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = `hsla(${p.hue}, 100%, 60%, 0.3)`;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.radius * p.life, 0, Math.PI * 2);
+                    ctx.fillStyle = `hsla(${p.hue}, ${p.sat}%, ${p.light}%, ${p.life})`;
+                    ctx.fill();
+                }
+                ctx.globalAlpha = 1;
+                ctx.shadowBlur = 0;
+
+                // ---- 绘制球体（立体感强） ----
+                for (const b of balls) {
+                    const r = b.radius;
+                    const x = b.x;
+                    const y = b.y;
+                    const vol = integralVolume;
+
+                    ctx.save();
+                    // 主球体渐变
+                    const grad1 = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.05, x, y, r);
+                    const hue = b.hue;
+                    const sat = b.sat + 5 * vol;
+                    const light = b.light + 10 * vol;
+                    grad1.addColorStop(0, `hsl(${hue}, ${sat}%, ${Math.min(95, light + 30)}%)`);
+                    grad1.addColorStop(0.4, `hsl(${hue}, ${sat}%, ${Math.min(85, light + 15)}%)`);
+                    grad1.addColorStop(0.85, `hsl(${hue}, ${sat - 10}%, ${Math.max(25, light - 10)}%)`);
+                    grad1.addColorStop(1, `hsl(${hue}, ${sat - 20}%, ${Math.max(15, light - 30)}%)`);
+                    ctx.shadowColor = `hsla(${hue}, 80%, 50%, ${0.15 + vol * 0.3})`;
+                    ctx.shadowBlur = 20 + vol * 35;
+                    ctx.beginPath();
+                    ctx.arc(x, y, r, 0, Math.PI * 2);
+                    ctx.fillStyle = grad1;
+                    ctx.fill();
+
+                    // 边缘光晕
+                    ctx.shadowBlur = 0;
+                    const grad2 = ctx.createRadialGradient(x - r * 0.1, y - r * 0.1, r * 0.2, x, y, r * 1.2);
+                    grad2.addColorStop(0, `rgba(255,255,255,0)`);
+                    grad2.addColorStop(0.7, `rgba(255,255,255,0)`);
+                    grad2.addColorStop(1, `hsla(${hue}, 80%, 70%, ${0.08 + 0.12 * vol})`);
+                    ctx.beginPath();
+                    ctx.arc(x, y, r * 1.2, 0, Math.PI * 2);
+                    ctx.fillStyle = grad2;
+                    ctx.fill();
+
+                    // 高光
+                    const hlGrad = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.05, x - r * 0.3, y - r * 0.35, r * 0.7);
+                    hlGrad.addColorStop(0, `rgba(255,255,255,${0.5 + 0.2 * vol})`);
+                    hlGrad.addColorStop(0.5, `rgba(255,255,255,${0.1 + 0.05 * vol})`);
+                    hlGrad.addColorStop(1, `rgba(255,255,255,0)`);
+                    ctx.beginPath();
+                    ctx.arc(x, y, r, 0, Math.PI * 2);
+                    ctx.fillStyle = hlGrad;
+                    ctx.fill();
+
+                    // 次高光
+                    const hl2 = ctx.createRadialGradient(x + r * 0.3, y + r * 0.35, r * 0.02, x + r * 0.25, y + r * 0.3, r * 0.15);
+                    hl2.addColorStop(0, `rgba(255,255,255,${0.15 + 0.1 * vol})`);
+                    hl2.addColorStop(1, `rgba(255,255,255,0)`);
+                    ctx.beginPath();
+                    ctx.arc(x, y, r, 0, Math.PI * 2);
+                    ctx.fillStyle = hl2;
+                    ctx.fill();
+
+                    // 发光描边
+                    if (vol > 0.15) {
+                        ctx.shadowColor = `hsla(${hue}, 100%, 70%, ${0.08 * vol})`;
+                        ctx.shadowBlur = 15 * vol;
+                        ctx.beginPath();
+                        ctx.arc(x, y, r * 0.85, 0, Math.PI * 2);
+                        ctx.strokeStyle = `hsla(${hue}, 90%, 75%, ${0.06 * vol})`;
+                        ctx.lineWidth = 1.5 + 1.8 * vol;
+                        ctx.stroke();
+                    }
+                    ctx.restore();
+                }
+
+                // ---- 地面 ----
+                ctx.beginPath();
+                ctx.moveTo(0, groundY);
+                ctx.lineTo(W, groundY);
+                ctx.strokeStyle = `rgba(255,255,255,${0.04 + integralVolume * 0.08})`;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // 地面光晕
+                const glow = ctx.createRadialGradient(W / 2, groundY, 0, W / 2, groundY, 150 + integralVolume * 350);
+                glow.addColorStop(0, `rgba(255, 215, 100, ${0.02 + integralVolume * 0.05})`);
+                glow.addColorStop(1, 'rgba(255,215,100,0)');
+                ctx.fillStyle = glow;
+                ctx.fillRect(0, 0, W, H);
+            }
+
+            // ---------- 动画循环 ----------
+            let animationRunning = true;
+            function loop() {
+                if (!animationRunning) return;
+                requestAnimationFrame(loop);
+
+                if (isAudioReady && analyser) {
+                    rawVolume = getVolume();
+                    updateBaseline(rawVolume);
+                    calibratedVolume = getCalibrated(rawVolume);
+                } else {
+                    if (!isAudioReady) {
+                        const fake = 0.03 + 0.015 * Math.sin(Date.now() / 2500);
+                        updateBaseline(fake);
+                        calibratedVolume = getCalibrated(fake);
+                    }
+                }
+
+                const percent = Math.round(calibratedVolume * 100);
+                volumeValue.textContent = percent + '%';
+                volumeBar.style.width = percent + '%';
+
+                updatePhysics();
+                draw();
+            }
+
+            // ---------- 音频工具 ----------
+            async function initAudio() {
+                if (audioInitAttempted && audioCtx && audioCtx.state === 'running') return true;
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+                    });
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    analyser = audioCtx.createAnalyser();
+                    analyser.fftSize = 512;
+                    analyser.smoothingTimeConstant = 0.8;
+                    const source = audioCtx.createMediaStreamSource(stream);
+                    source.connect(analyser);
+                    dataArray = new Uint8Array(analyser.fftSize);
+                    if (audioCtx.state === 'suspended') await audioCtx.resume();
+                    isAudioReady = true;
+                    audioInitAttempted = true;
+                    return true;
+                } catch (err) {
+                    console.warn('麦克风失败:', err);
+                    isAudioReady = false;
+                    audioInitAttempted = true;
+                    return false;
+                }
+            }
+
+            function getVolume() {
+                if (!analyser || !dataArray) return 0;
+                analyser.getByteTimeDomainData(dataArray);
+                let sum = 0;
+                for (let i = 0; i < dataArray.length; i++) {
+                    const val = (dataArray[i] - 128) / 128;
+                    sum += val * val;
+                }
+                const rms = Math.sqrt(sum / dataArray.length);
+                let vol = Math.min(1, rms * 2.5);
+                vol = Math.pow(vol, 0.8);
+                return vol;
+            }
+
+            // ---------- 启动 ----------
+            async function startApp() {
+                overlay.classList.add('hidden');
+                const ok = await initAudio();
+                if (!ok) {
+                    showStatus('⚠️ 麦克风权限被拒绝，请刷新重试', '⚠️', 5000);
+                } else {
+                    showStatus('🎤 已连接，适应中...', '🎤', 2000);
+                    setTimeout(() => showStatus('🎐 开始朗读吧', '🎐', 2000), 2000);
+                    scoreboard.classList.add('show');
+                }
+            }
+            overlay.addEventListener('click', startApp);
+
+            setTimeout(() => {
+                if (!overlay.classList.contains('hidden')) {
+                    initAudio().then(ok => {
+                        if (ok) {
+                            overlay.classList.add('hidden');
+                            showStatus('🎤 已连接，适应中...', '🎤', 2000);
+                            setTimeout(() => showStatus('🎐 开始朗读吧', '🎐', 2000), 2000);
+                            scoreboard.classList.add('show');
+                        }
+                    }).catch(() => { });
+                }
+            }, 800);
+
+            // ---------- 初始化 ----------
+            resize();
+            createBalls();
+            for (const b of balls) {
+                b.y = b.baseY + (Math.random() - 0.5) * 15;
+                b.x = b.radius + Math.random() * (W - 2 * b.radius);
+            }
+            loop();
+
+            window.addEventListener('resize', () => {
+                resize();
+                for (const b of balls) {
+                    b.baseY = groundY * (1 - BASE_RATIO) + b.radius * 0.3;
+                    b.x = Math.max(b.radius, Math.min(W - b.radius, b.x));
+                }
+            });
+
+            console.log('🎐 音浪粒子 · 风铃弹球 已启动 (激励版)');
+        })();
+    </script>
+</body>
+
+</html>

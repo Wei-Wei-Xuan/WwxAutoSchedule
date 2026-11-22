@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>晨读觉醒｜全班朗读小游戏</title>
+  <style>
+    :root{
+      --bg:#07111f;
+      --panel:rgba(8,22,39,.72);
+      --line:rgba(255,255,255,.12);
+      --text:#f6fbff;
+      --muted:#a7bed0;
+      --cyan:#61e7ff;
+      --gold:#ffd86b;
+      --green:#74f0ad;
+      --red:#ff7c92;
+      --shadow:0 24px 70px rgba(0,0,0,.38);
+    }
+    *{box-sizing:border-box}
+    html,body{margin:0;min-height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+      font-family:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,sans-serif}
+    button,input,select{font:inherit}
+    button{cursor:pointer}
+    #particles{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+    .aurora{
+      position:fixed;inset:-25%;z-index:0;filter:blur(70px);opacity:.38;pointer-events:none;
+      background:
+        radial-gradient(circle at 25% 25%, rgba(62,225,255,.42), transparent 28%),
+        radial-gradient(circle at 75% 20%, rgba(255,204,79,.28), transparent 25%),
+        radial-gradient(circle at 50% 75%, rgba(83,255,157,.22), transparent 30%);
+      animation:drift 14s ease-in-out infinite alternate;
+    }
+    @keyframes drift{to{transform:translate3d(4%,-3%,0) scale(1.08)}}
+    .app{position:relative;z-index:2;min-height:100vh;padding:18px;display:flex;flex-direction:column;gap:14px}
+    .topbar{display:flex;justify-content:space-between;align-items:center;gap:12px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .logo{width:44px;height:44px;border-radius:15px;display:grid;place-items:center;
+      background:linear-gradient(145deg,rgba(97,231,255,.25),rgba(255,216,107,.16));
+      border:1px solid rgba(255,255,255,.16);box-shadow:0 0 30px rgba(97,231,255,.14);font-size:24px}
+    .brand h1{font-size:20px;margin:0;letter-spacing:.06em}
+    .brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
+    .top-actions{display:flex;gap:8px}
+    .icon-btn,.secondary,.primary,.danger{
+      border:1px solid var(--line);border-radius:14px;padding:10px 14px;color:var(--text);
+      background:rgba(255,255,255,.07);backdrop-filter:blur(14px);transition:.2s ease
+    }
+    .icon-btn:hover,.secondary:hover{transform:translateY(-1px);background:rgba(255,255,255,.11)}
+    .primary{border:none;color:#032133;font-weight:900;background:linear-gradient(135deg,var(--cyan),#8af2c4);
+      box-shadow:0 10px 28px rgba(97,231,255,.22)}
+    .primary:hover{transform:translateY(-2px) scale(1.01)}
+    .danger{background:rgba(255,124,146,.12);border-color:rgba(255,124,146,.25)}
+    .layout{flex:1;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(280px,.65fr);gap:14px;min-height:0}
+    .panel{background:var(--panel);border:1px solid var(--line);border-radius:24px;box-shadow:var(--shadow);
+      backdrop-filter:blur(18px)}
+    .arena{position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
+      padding:22px;min-height:0}
+    .sunrise{position:absolute;inset:auto -15% -45% -15%;height:75%;border-radius:50% 50% 0 0;
+      background:radial-gradient(circle at 50% 18%,rgba(255,220,112,.38),rgba(97,231,255,.1) 37%,transparent 68%);
+      filter:blur(10px);pointer-events:none}
+    .status-pill{position:absolute;top:18px;left:18px;display:flex;align-items:center;gap:8px;padding:8px 12px;
+      border-radius:999px;background:rgba(0,0,0,.2);border:1px solid var(--line);font-size:13px;color:var(--muted)}
+    .dot{width:9px;height:9px;border-radius:50%;background:#6e8291;box-shadow:0 0 0 0 rgba(116,240,173,.5)}
+    .dot.live{background:var(--green);animation:pulseDot 1.4s infinite}
+    @keyframes pulseDot{70%{box-shadow:0 0 0 9px rgba(116,240,173,0)}100%{box-shadow:0 0 0 0 rgba(116,240,173,0)}}
+    .timer{position:absolute;top:17px;right:20px;font-size:18px;font-weight:900;letter-spacing:.08em}
+    .orb-wrap{position:relative;width:min(42vh,340px);aspect-ratio:1;display:grid;place-items:center;margin-top:12px}
+    .orb-ring,.orb-ring2,.orb{
+      position:absolute;border-radius:50%;transition:.12s linear;will-change:transform,filter
+    }
+    .orb-ring{inset:2%;border:1px solid rgba(97,231,255,.34);box-shadow:inset 0 0 35px rgba(97,231,255,.08)}
+    .orb-ring2{inset:11%;border:1px dashed rgba(255,216,107,.34);animation:spin 17s linear infinite}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    .orb{inset:18%;display:grid;place-items:center;text-align:center;padding:18px;
+      background:radial-gradient(circle at 34% 28%,#ecffff 0 4%,#69eaff 10%,#178ab9 35%,#0a3557 65%,#071624 100%);
+      box-shadow:0 0 55px rgba(97,231,255,.28),inset -18px -22px 40px rgba(0,0,0,.28);
+      border:1px solid rgba(255,255,255,.4)}
+    .orb::after{content:"";position:absolute;inset:8%;border-radius:50%;
+      background:linear-gradient(135deg,rgba(255,255,255,.24),transparent 42%);pointer-events:none}
+    .orb-score{position:relative;z-index:1}
+    .orb-score small{display:block;color:rgba(255,255,255,.7);letter-spacing:.18em;font-size:12px}
+    .orb-score strong{display:block;font-size:clamp(44px,7vw,76px);line-height:1;margin:8px 0 4px;text-shadow:0 0 24px rgba(255,255,255,.35)}
+    .orb-score span{font-size:13px;color:#dcfaff}
+    .callout{text-align:center;z-index:2;min-height:82px}
+    .callout h2{margin:4px 0 8px;font-size:clamp(22px,3vw,34px);letter-spacing:.05em}
+    .callout p{margin:0;color:var(--muted);font-size:14px}
+    .energy{width:min(92%,720px);z-index:2;margin-top:14px}
+    .energy-head{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:7px}
+    .bar{height:16px;border-radius:999px;overflow:hidden;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.08)}
+    .bar>i{display:block;height:100%;width:0%;border-radius:inherit;
+      background:linear-gradient(90deg,#38c8ff,#69f5c2,#ffe07d);box-shadow:0 0 18px rgba(97,231,255,.45);
+      transition:width .2s ease}
+    .mini-controls{z-index:2;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:18px}
+    .side{display:flex;flex-direction:column;gap:14px;min-height:0}
+    .card{padding:16px}
+    .card h3{margin:0 0 12px;font-size:15px;letter-spacing:.05em}
+    .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+    .stat{padding:13px;border-radius:16px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.08)}
+    .stat span{display:block;color:var(--muted);font-size:12px}
+    .stat strong{display:block;margin-top:4px;font-size:24px}
+    .mission{padding:15px;border-radius:18px;background:linear-gradient(135deg,rgba(255,216,107,.13),rgba(97,231,255,.08));
+      border:1px solid rgba(255,216,107,.2)}
+    .mission-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .mission-title{font-weight:900}
+    .badge{font-size:11px;padding:5px 8px;border-radius:999px;background:rgba(255,216,107,.15);color:#ffe79c}
+    .mission p{font-size:13px;color:var(--muted);margin:8px 0 12px;line-height:1.5}
+    .mission .bar{height:10px}
+    .log{flex:1;min-height:120px;overflow:auto}
+    .log-item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+    .log-item:last-child{border-bottom:none}
+    .log-icon{width:30px;height:30px;border-radius:10px;background:rgba(255,255,255,.07);display:grid;place-items:center;flex:0 0 auto}
+    .log-item b{display:block;font-size:13px}
+    .log-item span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+    .start-overlay{position:fixed;z-index:20;inset:0;display:grid;place-items:center;padding:22px;
+      background:radial-gradient(circle at 50% 35%,rgba(26,76,104,.72),rgba(4,10,18,.96) 65%)}
+    .start-box{width:min(680px,100%);padding:30px;text-align:center;border-radius:28px;
+      background:rgba(8,20,36,.78);border:1px solid rgba(255,255,255,.14);box-shadow:var(--shadow);backdrop-filter:blur(24px)}
+    .start-box .big{font-size:72px;filter:drop-shadow(0 0 26px rgba(97,231,255,.35))}
+    .start-box h2{font-size:clamp(30px,5vw,50px);margin:5px 0 8px}
+    .start-box p{max-width:520px;margin:0 auto 20px;color:var(--muted);line-height:1.75}
+    .start-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0}
+    .start-tip{padding:12px;border-radius:16px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.08);font-size:12px;color:var(--muted)}
+    .start-tip b{display:block;color:var(--text);font-size:14px;margin-bottom:3px}
+    .start-actions{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+    .start-actions button{padding:13px 22px}
+    .modal{position:fixed;z-index:30;inset:0;display:none;place-items:center;padding:18px;background:rgba(0,0,0,.65)}
+    .modal.show{display:grid}
+    .modal-box{width:min(520px,100%);max-height:90vh;overflow:auto;padding:22px;border-radius:24px;background:#0b1a2b;
+      border:1px solid var(--line);box-shadow:var(--shadow)}
+    .modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+    .modal-head h3{margin:0}
+    .form-row{display:grid;grid-template-columns:1fr 1.4fr;gap:12px;align-items:center;margin:13px 0}
+    .form-row label{color:var(--muted);font-size:13px}
+    .form-row input,.form-row select{width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--line);
+      background:rgba(255,255,255,.06);color:var(--text);outline:none}
+    .form-row input[type="range"]{padding:0}
+    .modal-foot{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+    .toast{position:fixed;z-index:40;left:50%;top:20px;transform:translate(-50%,-20px);opacity:0;
+      padding:11px 16px;border-radius:999px;background:rgba(7,18,31,.92);border:1px solid rgba(255,255,255,.15);
+      box-shadow:var(--shadow);transition:.25s}
+    .toast.show{opacity:1;transform:translate(-50%,0)}
+    .combo-pop{position:absolute;z-index:5;pointer-events:none;font-weight:1000;font-size:38px;color:var(--gold);
+      text-shadow:0 0 18px rgba(255,216,107,.5);animation:pop .85s ease-out forwards}
+    @keyframes pop{0%{opacity:0;transform:translate(-50%,10px) scale(.65)}35%{opacity:1;transform:translate(-50%,-5px) scale(1.1)}100%{opacity:0;transform:translate(-50%,-40px) scale(1)}}
+    .shake{animation:shake .22s linear}
+    @keyframes shake{25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+    .hidden{display:none!important}
+    @media (max-width:900px){
+      body{overflow:auto}
+      .app{min-height:100svh}
+      .layout{grid-template-columns:1fr}
+      .arena{min-height:630px}
+      .side{min-height:450px}
+      .start-grid{grid-template-columns:1fr}
+    }
+  </style>
+</head>
+<body>
+  <canvas id="particles"></canvas>
+  <div class="aurora"></div>
+
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">☀️</div>
+        <div>
+          <h1 id="classTitle">晨读觉醒 · 高一班</h1>
+          <p id="scheduleText">让声音点亮今天</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="fullBtn" title="全屏">⛶ 全屏</button>
+        <button class="icon-btn" id="settingBtn" title="设置">⚙ 设置</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel arena" id="arena">
+        <div class="sunrise"></div>
+        <div class="status-pill"><span class="dot" id="liveDot"></span><span id="micStatus">麦克风未启动</span></div>
+        <div class="timer" id="timer">20:00</div>
+
+        <div class="orb-wrap" id="orbWrap">
+          <div class="orb-ring" id="ring1"></div>
+          <div class="orb-ring2" id="ring2"></div>
+          <div class="orb" id="orb">
+            <div class="orb-score">
+              <small>晨读能量</small>
+              <strong id="score">0</strong>
+              <span id="levelText">Lv.1 微光</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="callout">
+          <h2 id="calloutTitle">准备好，让教室醒过来</h2>
+          <p id="calloutText">持续、大声、整齐地朗读，能量会不断累积</p>
+        </div>
+
+        <div class="energy">
+          <div class="energy-head"><span>全班能量</span><span id="energyText">0 / 100</span></div>
+          <div class="bar"><i id="energyBar"></i></div>
+        </div>
+
+        <div class="mini-controls">
+          <button class="primary" id="startBtn">🎙️ 开始晨读</button>
+          <button class="secondary hidden" id="pauseBtn">⏸ 暂停</button>
+          <button class="secondary" id="eventBtn">⚡ 随机挑战</button>
+        </div>
+      </section>
+
+      <aside class="side">
+        <section class="panel card">
+          <h3>今日战绩</h3>
+          <div class="stats">
+            <div class="stat"><span>连续朗读</span><strong id="streak">0秒</strong></div>
+            <div class="stat"><span>当前连击</span><strong id="combo">x1</strong></div>
+            <div class="stat"><span>最高音浪</span><strong id="peak">0%</strong></div>
+            <div class="stat"><span>历史最高</span><strong id="best">0</strong></div>
+          </div>
+        </section>
+
+        <section class="panel card">
+          <h3>当前挑战</h3>
+          <div class="mission">
+            <div class="mission-top">
+              <span class="mission-title" id="missionTitle">晨光蓄能</span>
+              <span class="badge" id="missionBadge">基础任务</span>
+            </div>
+            <p id="missionDesc">保持有效朗读 15 秒，唤醒第一束晨光。</p>
+            <div class="bar"><i id="missionBar"></i></div>
+          </div>
+        </section>
+
+        <section class="panel card log">
+          <h3>晨读播报</h3>
+          <div id="logList">
+            <div class="log-item">
+              <div class="log-icon">📣</div>
+              <div><b>规则很简单</b><span>声音持续越久，连击和能量越高。</span></div>
+            </div>
+            <div class="log-item">
+              <div class="log-icon">🛡️</div>
+              <div><b>不鼓励乱喊</b><span>短促爆音得分低，持续朗读得分高。</span></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <div class="start-overlay" id="startOverlay">
+    <div class="start-box">
+      <div class="big">🌅</div>
+      <h2>晨读觉醒</h2>
+      <p>把全班的朗读声变成能量。声音越稳定、持续越久，晨光越亮、连击越高。适合投屏到教室大屏。</p>
+      <div class="start-grid">
+        <div class="start-tip"><b>🎙️ 真实音量</b>使用教室电脑麦克风检测</div>
+        <div class="start-tip"><b>🔥 连续奖励</b>持续朗读比突然大喊得分更高</div>
+        <div class="start-tip"><b>🏆 本地记录</b>历史最高分自动保存在浏览器</div>
+      </div>
+      <div class="start-actions">
+        <button class="primary" id="overlayStart">允许麦克风并开始</button>
+        <button class="secondary" id="demoBtn">先看演示模式</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="settings">
+    <div class="modal-box">
+      <div class="modal-head"><h3>晨读设置</h3><button class="icon-btn" id="closeSettings">✕</button></div>
+      <div class="form-row"><label>班级名称</label><input id="classInput" value="高一班" /></div>
+      <div class="form-row"><label>晨读时长（分钟）</label><input id="minutesInput" type="number" min="1" max="60" value="20" /></div>
+      <div class="form-row"><label>音量灵敏度</label><input id="thresholdInput" type="range" min="4" max="45" value="13" /></div>
+      <div class="form-row"><label>早读开始</label><input id="startTimeInput" type="time" value="07:20" /></div>
+      <div class="form-row"><label>早读结束</label><input id="endTimeInput" type="time" value="07:50" /></div>
+      <div class="form-row"><label>打开页面后自动进入准备页</label>
+        <select id="autoInput"><option value="1">开启</option><option value="0">关闭</option></select>
+      </div>
+      <div class="form-row"><label>显示模式</label>
+        <select id="modeInput"><option value="class">班级协作</option><option value="personal">个人练习</option></select>
+      </div>
+      <div class="modal-foot">
+        <button class="danger" id="resetBtn">清空记录</button>
+        <button class="primary" id="saveSettings">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast">已保存</div>
+
+<script>
+(() => {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+  const state = {
+    running:false, paused:false, demo:false, finished:false,
+    audioContext:null, analyser:null, data:null, stream:null,
+    score:0, combo:1, streak:0, peak:0, energy:0,
+    activeTime:0, silenceTime:0, elapsed:0, lastTs:0,
+    remaining:20*60, threshold:.13, missionIndex:0,
+    missionProgress:0, missionTarget:15, nextEventAt:22,
+    lastComboStep:0
+  };
+
+  const missions = [
+    {title:"晨光蓄能", badge:"基础任务", desc:"保持有效朗读 15 秒，唤醒第一束晨光。", target:15},
+    {title:"整齐共振", badge:"连击任务", desc:"把连击保持到 x5，让声音稳定下来。", target:5, type:"combo"},
+    {title:"穿透晨雾", badge:"音浪任务", desc:"把稳定音量推到 55% 以上，坚持 8 秒。", target:8, type:"loud"},
+    {title:"全班觉醒", badge:"终极任务", desc:"把晨读能量充到 100，点亮教室。", target:100, type:"energy"}
+  ];
+
+  const encouragements = [
+    ["声音开始整齐了！","保持这个节奏，晨光正在变亮。"],
+    ["全班共振中！","不是喊得响，而是读得稳。"],
+    ["今天的状态不错！","再坚持十秒，连击会继续升级。"],
+    ["晨雾正在散开！","每个人的声音都算一份能量。"],
+    ["这一段很有力量！","继续读，不要让连击断掉。"]
+  ];
+
+  const challengeEvents = [
+    {title:"⚡ 十秒冲锋", text:"接下来 10 秒保持稳定音量，奖励双倍能量。", duration:10, boost:2},
+    {title:"🌊 齐声浪潮", text:"全班读整齐，连续 12 秒不掉线。", duration:12, boost:1.5},
+    {title:"🔥 连击保护", text:"15 秒内短暂停顿不会立刻清空连击。", duration:15, shield:true},
+    {title:"🌞 晨光爆发", text:"音量超过 50% 时，得分提升 80%。", duration:12, loudBoost:true}
+  ];
+
+  let activeEvent = null;
+  let eventEndsAt = 0;
+  let tickTimer = null;
+  let demoPhase = 0;
+
+  function loadSettings(){
+    const saved = JSON.parse(localStorage.getItem("morningReadSettings") || "{}");
+    $("classInput").value = saved.className || "高一班";
+    $("minutesInput").value = saved.minutes || 20;
+    $("thresholdInput").value = saved.threshold || 13;
+    $("startTimeInput").value = saved.startTime || "07:20";
+    $("endTimeInput").value = saved.endTime || "07:50";
+    $("autoInput").value = saved.autoStart ?? "1";
+    $("modeInput").value = saved.mode || "class";
+    state.threshold = Number($("thresholdInput").value)/100;
+    state.remaining = Number($("minutesInput").value)*60;
+    $("timer").textContent = formatTime(state.remaining);
+    $("classTitle").textContent = "晨读觉醒 · " + $("classInput").value;
+    $("best").textContent = Number(localStorage.getItem("morningReadBest") || 0).toLocaleString();
+    updateScheduleText();
+  }
+
+  function saveSettings(){
+    const data = {
+      className:$("classInput").value.trim() || "高一班",
+      minutes:Math.max(1,Math.min(60,Number($("minutesInput").value)||20)),
+      threshold:Number($("thresholdInput").value),
+      startTime:$("startTimeInput").value || "07:20",
+      endTime:$("endTimeInput").value || "07:50",
+      autoStart:$("autoInput").value,
+      mode:$("modeInput").value
+    };
+    localStorage.setItem("morningReadSettings", JSON.stringify(data));
+    state.threshold = data.threshold/100;
+    if(!state.running){
+      state.remaining = data.minutes*60;
+      $("timer").textContent = formatTime(state.remaining);
+    }
+    $("classTitle").textContent = "晨读觉醒 · " + data.className;
+    updateScheduleText();
+    $("settings").classList.remove("show");
+    toast("设置已保存");
+  }
+
+  function updateScheduleText(){
+    const s = JSON.parse(localStorage.getItem("morningReadSettings") || "{}");
+    $("scheduleText").textContent = `早读 ${s.startTime || "07:20"}–${s.endTime || "07:50"} · 让声音点亮今天`;
+  }
+
+  function isInMorningWindow(){
+    const s = JSON.parse(localStorage.getItem("morningReadSettings") || "{}");
+    const now = new Date();
+    const day = now.getDay();
+    if(day === 0 || day === 6) return false;
+    const cur = now.getHours()*60 + now.getMinutes();
+    const [sh,sm] = (s.startTime || "07:20").split(":").map(Number);
+    const [eh,em] = (s.endTime || "07:50").split(":").map(Number);
+    return cur >= sh*60+sm && cur <= eh*60+em;
+  }
+
+  async function start(useDemo=false){
+    if(state.running && !state.finished) return;
+    resetRound(false);
+    state.demo = useDemo;
+    try{
+      if(!useDemo){
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:false},
+          video:false
+        });
+        state.stream = stream;
+        state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        const source = state.audioContext.createMediaStreamSource(stream);
+        state.analyser = state.audioContext.createAnalyser();
+        state.analyser.fftSize = 1024;
+        state.analyser.smoothingTimeConstant = .78;
+        state.data = new Float32Array(state.analyser.fftSize);
+        source.connect(state.analyser);
+      }
+      state.running = true;
+      state.paused = false;
+      state.finished = false;
+      state.lastTs = performance.now();
+      $("startOverlay").classList.add("hidden");
+      $("startBtn").classList.add("hidden");
+      $("pauseBtn").classList.remove("hidden");
+      $("liveDot").classList.add("live");
+      $("micStatus").textContent = useDemo ? "演示模式运行中" : "正在聆听全班朗读";
+      $("calloutTitle").textContent = "开始朗读，唤醒晨光";
+      $("calloutText").textContent = "连续、稳定、整齐，比突然大喊更加有效";
+      log("🎙️","晨读开始","保持稳定朗读，连击会逐渐提升。");
+      requestAnimationFrame(loop);
+      if(!tickTimer) tickTimer = setInterval(oneSecond,1000);
+    }catch(err){
+      console.error(err);
+      toast("无法使用麦克风，请检查浏览器权限");
+      $("micStatus").textContent = "麦克风权限被拒绝";
+      $("startOverlay").classList.remove("hidden");
+    }
+  }
+
+  function pause(){
+    if(!state.running) return;
+    state.paused = !state.paused;
+    $("pauseBtn").textContent = state.paused ? "▶ 继续" : "⏸ 暂停";
+    $("micStatus").textContent = state.paused ? "已暂停" : (state.demo ? "演示模式运行中" : "正在聆听全班朗读");
+    if(!state.paused){
+      state.lastTs = performance.now();
+      requestAnimationFrame(loop);
+    }
+  }
+
+  function loop(ts){
+    if(!state.running || state.paused || state.finished) return;
+    const dt = Math.min(.08,(ts-state.lastTs)/1000 || 0);
+    state.lastTs = ts;
+
+    let volume = 0;
+    if(state.demo){
+      demoPhase += dt;
+      volume = .19 + Math.sin(demoPhase*2.2)*.07 + Math.sin(demoPhase*7.3)*.025;
+      if(Math.sin(demoPhase*.63)<-.72) volume *= .2;
+      volume = Math.max(0,volume);
+    }else if(state.analyser){
+      state.analyser.getFloatTimeDomainData(state.data);
+      let sum = 0;
+      for(let i=0;i<state.data.length;i++) sum += state.data[i]*state.data[i];
+      volume = Math.sqrt(sum/state.data.length);
+    }
+
+    const normalized = Math.min(1, Math.max(0, (volume-state.threshold*.45)/(state.threshold*2.2)));
+    const speaking = volume > state.threshold;
+    updateGame(speaking, normalized, dt, ts/1000);
+    render(normalized, speaking);
+    requestAnimationFrame(loop);
+  }
+
+  function updateGame(speaking, normalized, dt, nowSec){
+    if(activeEvent && nowSec > eventEndsAt){
+      log("✅","挑战结束","奖励阶段结束，回到普通计分。");
+      activeEvent = null;
+    }
+
+    const shield = activeEvent?.shield;
+    let multiplier = activeEvent?.boost || 1;
+    if(activeEvent?.loudBoost && normalized > .5) multiplier *= 1.8;
+
+    if(speaking){
+      state.activeTime += dt;
+      state.streak += dt;
+      state.silenceTime = 0;
+      const step = Math.floor(state.streak/6);
+      if(step > state.lastComboStep){
+        state.lastComboStep = step;
+        state.combo = Math.min(12,1+step);
+        comboPop("x"+state.combo);
+        if(state.combo===5) log("🔥","五连击达成","全班声音已经进入稳定状态。");
+      }
+      const stabilityBonus = Math.min(1.8,1 + state.streak/40);
+      const gain = (4 + normalized*8) * state.combo * stabilityBonus * multiplier * dt;
+      state.score += gain;
+      state.energy = Math.min(100, state.energy + (0.55 + normalized*1.25)*multiplier*dt);
+      state.peak = Math.max(state.peak, normalized*100);
+    }else{
+      state.silenceTime += dt;
+      if(state.silenceTime > (shield ? 2.8 : 1.25)){
+        state.streak = Math.max(0,state.streak-dt*3.5);
+        if(state.streak < 1){
+          state.combo = 1;
+          state.lastComboStep = 0;
+        }
+      }
+      state.energy = Math.max(0,state.energy-dt*.13);
+    }
+
+    updateMission(speaking,normalized,dt);
+    state.elapsed += dt;
+    if(state.elapsed > state.nextEventAt){
+      state.nextEventAt += 28 + Math.random()*18;
+      const pick = encouragements[Math.floor(Math.random()*encouragements.length)];
+      $("calloutTitle").textContent = pick[0];
+      $("calloutText").textContent = pick[1];
+      log("✨",pick[0],pick[1]);
+    }
+  }
+
+  function updateMission(speaking,normalized,dt){
+    const m = missions[state.missionIndex];
+    if(!m) return;
+    if(!m.type && speaking) state.missionProgress += dt;
+    if(m.type==="combo") state.missionProgress = state.combo;
+    if(m.type==="loud" && speaking && normalized>.55) state.missionProgress += dt;
+    if(m.type==="energy") state.missionProgress = state.energy;
+    const pct = Math.min(100,state.missionProgress/m.target*100);
+    $("missionBar").style.width = pct+"%";
+    if(state.missionProgress >= m.target){
+      state.score += 300*(state.missionIndex+1);
+      state.energy = Math.min(100,state.energy+12);
+      log("🏅","任务完成："+m.title,`奖励 ${300*(state.missionIndex+1)} 分与晨读能量。`);
+      comboPop("任务完成！");
+      state.missionIndex++;
+      state.missionProgress = 0;
+      setMission();
+    }
+  }
+
+  function setMission(){
+    const m = missions[state.missionIndex];
+    if(!m){
+      $("missionTitle").textContent = "自由晨读";
+      $("missionBadge").textContent = "持续加分";
+      $("missionDesc").textContent = "所有基础任务已完成，保持朗读直到早读结束。";
+      $("missionBar").style.width = "100%";
+      return;
+    }
+    $("missionTitle").textContent = m.title;
+    $("missionBadge").textContent = m.badge;
+    $("missionDesc").textContent = m.desc;
+    $("missionBar").style.width = "0%";
+  }
+
+  function render(normalized,speaking){
+    $("score").textContent = Math.floor(state.score).toLocaleString();
+    $("streak").textContent = Math.floor(state.streak)+"秒";
+    $("combo").textContent = "x"+state.combo;
+    $("peak").textContent = Math.round(state.peak)+"%";
+    $("energyText").textContent = Math.round(state.energy)+" / 100";
+    $("energyBar").style.width = state.energy+"%";
+
+    const pulse = 1 + normalized*.16;
+    $("orb").style.transform = `scale(${pulse})`;
+    $("ring1").style.transform = `scale(${1+normalized*.12})`;
+    $("ring1").style.filter = `brightness(${1+normalized*1.6})`;
+    $("orb").style.filter = `brightness(${1+normalized*.45}) saturate(${1+normalized*.65})`;
+    $("orbWrap").classList.toggle("shake", normalized>.88 && speaking);
+
+    const lv = Math.min(6,1+Math.floor(state.score/1600));
+    const names = ["微光","晨曦","破晓","朝阳","耀日","觉醒"];
+    $("levelText").textContent = `Lv.${lv} ${names[lv-1]}`;
+  }
+
+  function oneSecond(){
+    if(!state.running || state.paused || state.finished) return;
+    state.remaining = Math.max(0,state.remaining-1);
+    $("timer").textContent = formatTime(state.remaining);
+    if(state.remaining<=0) finish();
+  }
+
+  function finish(){
+    state.finished = true;
+    state.running = false;
+    $("pauseBtn").classList.add("hidden");
+    $("startBtn").classList.remove("hidden");
+    $("startBtn").textContent = "再来一轮";
+    $("liveDot").classList.remove("live");
+    $("micStatus").textContent = "本次晨读完成";
+    $("calloutTitle").textContent = "晨读完成，今天被你们叫醒了";
+    $("calloutText").textContent = `最终得分 ${Math.floor(state.score).toLocaleString()}，有效朗读 ${Math.floor(state.activeTime)} 秒`;
+    const old = Number(localStorage.getItem("morningReadBest") || 0);
+    if(state.score>old){
+      localStorage.setItem("morningReadBest",Math.floor(state.score));
+      $("best").textContent = Math.floor(state.score).toLocaleString();
+      log("🏆","刷新历史最高分",`新纪录：${Math.floor(state.score).toLocaleString()} 分！`);
+    }else{
+      log("🌅","本次晨读完成",`最终得分 ${Math.floor(state.score).toLocaleString()} 分。`);
+    }
+  }
+
+  function resetRound(stopAudio=true){
+    if(stopAudio && state.stream) state.stream.getTracks().forEach(t=>t.stop());
+    Object.assign(state,{
+      running:false,paused:false,finished:false,score:0,combo:1,streak:0,peak:0,energy:0,
+      activeTime:0,silenceTime:0,elapsed:0,lastTs:0,
+      remaining:(Number($("minutesInput").value)||20)*60,
+      missionIndex:0,missionProgress:0,nextEventAt:22,lastComboStep:0
+    });
+    activeEvent=null;
+    $("timer").textContent=formatTime(state.remaining);
+    setMission();
+    render(0,false);
+  }
+
+  function triggerChallenge(){
+    if(!state.running){
+      toast("先开始晨读，再触发挑战");
+      return;
+    }
+    activeEvent = challengeEvents[Math.floor(Math.random()*challengeEvents.length)];
+    eventEndsAt = performance.now()/1000 + activeEvent.duration;
+    $("calloutTitle").textContent = activeEvent.title;
+    $("calloutText").textContent = activeEvent.text;
+    log("⚡",activeEvent.title.replace("⚡ ",""),activeEvent.text);
+    comboPop("挑战开始！");
+  }
+
+  function comboPop(text){
+    const el=document.createElement("div");
+    el.className="combo-pop";
+    el.textContent=text;
+    el.style.left=(35+Math.random()*30)+"%";
+    el.style.top=(35+Math.random()*20)+"%";
+    $("arena").appendChild(el);
+    setTimeout(()=>el.remove(),900);
+  }
+
+  function log(icon,title,text){
+    const row=document.createElement("div");
+    row.className="log-item";
+    row.innerHTML=`<div class="log-icon">${icon}</div><div><b>${escapeHtml(title)}</b><span>${escapeHtml(text)}</span></div>`;
+    $("logList").prepend(row);
+    while($("logList").children.length>8) $("logList").lastChild.remove();
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+
+  function formatTime(sec){
+    const m=Math.floor(sec/60).toString().padStart(2,"0");
+    const s=Math.floor(sec%60).toString().padStart(2,"0");
+    return `${m}:${s}`;
+  }
+
+  function toast(msg){
+    $("toast").textContent=msg;
+    $("toast").classList.add("show");
+    clearTimeout(toast.t);
+    toast.t=setTimeout(()=>$("toast").classList.remove("show"),1800);
+  }
+
+  function fullScreen(){
+    if(!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+
+  // Particles
+  const canvas=$("particles"),ctx=canvas.getContext("2d");
+  let particles=[];
+  function resize(){
+    const dpr=Math.min(2,devicePixelRatio||1);
+    canvas.width=innerWidth*dpr;canvas.height=innerHeight*dpr;
+    canvas.style.width=innerWidth+"px";canvas.style.height=innerHeight+"px";
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    particles=Array.from({length:Math.min(110,Math.floor(innerWidth/12))},()=>({
+      x:Math.random()*innerWidth,y:Math.random()*innerHeight,
+      r:Math.random()*1.8+.3,v:Math.random()*.35+.08,a:Math.random()*.55+.08
+    }));
+  }
+  function drawParticles(){
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+    for(const p of particles){
+      p.y-=p.v*(state.running?1.8:1);
+      if(p.y<-4){p.y=innerHeight+4;p.x=Math.random()*innerWidth}
+      ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+      ctx.fillStyle=`rgba(180,240,255,${p.a})`;ctx.fill();
+    }
+    requestAnimationFrame(drawParticles);
+  }
+
+  // Events
+  $("overlayStart").onclick=()=>start(false);
+  $("demoBtn").onclick=()=>start(true);
+  $("startBtn").onclick=()=>start(false);
+  $("pauseBtn").onclick=pause;
+  $("eventBtn").onclick=triggerChallenge;
+  $("fullBtn").onclick=fullScreen;
+  $("settingBtn").onclick=()=>$("settings").classList.add("show");
+  $("closeSettings").onclick=()=>$("settings").classList.remove("show");
+  $("settings").onclick=e=>{if(e.target===$("settings")) $("settings").classList.remove("show")};
+  $("saveSettings").onclick=saveSettings;
+  $("resetBtn").onclick=()=>{
+    localStorage.removeItem("morningReadBest");
+    $("best").textContent="0";
+    toast("历史记录已清空");
+  };
+  addEventListener("resize",resize);
+
+  loadSettings();
+  resize();drawParticles();setMission();
+
+  // 浏览器不能绕过安全机制自动授予麦克风，因此早读时段自动打开后仍需点一次按钮。
+  const saved = JSON.parse(localStorage.getItem("morningReadSettings") || "{}");
+  if(saved.autoStart==="1" && isInMorningWindow()){
+    $("startOverlay").classList.remove("hidden");
+    $("overlayStart").textContent="早读时间到：点击唤醒麦克风";
+    $("scheduleText").textContent="现在是早读时间 · 点击开始";
+  }
+})();
+</script>
+</body>
+</html>

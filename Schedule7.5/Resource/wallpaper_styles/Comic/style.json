@@ -1,0 +1,9 @@
+{
+    "text_color": "#00F5FF",
+    "glow_color": "#00F5FF",
+    "glow_width": 20,
+    "border_color": "#FFFFFF",
+    "border_width": 1,
+    "size": 400,
+    "weight": "bold"
+}

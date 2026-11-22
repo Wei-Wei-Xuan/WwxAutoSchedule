@@ -1,0 +1,654 @@
+好的，我将为你整理一份**完整的网络模块总结文档**，涵盖所有功能、架构、API接口、关键流程和与主程序融合的指南。这份文档将作为你开启“网络模块融合主程序”新篇章的基础参考资料。
+
+---
+
+# `net_all2.0.py` — 网络通信模块完整技术文档
+
+## 文档版本
+- **版本**：8.0（最终版）
+- **编写日期**：2026-08-28
+- **状态**：已完成测试，待融合到主程序
+
+
+---
+
+## 一、模块概述
+
+### 1.1 模块定位
+
+`net_all2.0.py` 是一个**完整的、自包含的局域网通信网络模块单文件**，专为 Wwx 自动课表系统设计。它提供了：
+
+- 设备发现（UDP 广播）
+- 即时消息通信（TCP）
+- 文件分发与自动更新（HTTP + 增量更新）
+- 管理员认证与控制（U盘密钥 + 手动设置）
+- 消息持久化（SQLite）
+- 广播通知与确认（ACK 机制）
+
+### 1.2 精简版本特性
+
+| 类别 | 状态 | 说明 |
+|------|------|------|
+| UDP 广播发现 | ✅ | 每5秒心跳，自动发现在线客户端 |
+| TCP 即时消息 | ✅ | 明文传输，主动连接，离线队列 |
+| HTTP 文件服务 | ✅ | 支持断点续传，10分钟无活动自动关闭 |
+| 管理员认证 | ✅ | U盘密钥（`课表.txt`）认证 |
+| 消息存储 | ✅ | SQLite 持久化，支持消息同步 |
+| 自动更新 | ✅ | 增量更新，SHA-256 哈希比对，原子替换 |
+| 设置唯一管理员 | ✅ | 手动设置/取消，全网同步，二次确认 |
+| 管理员状态广播 | ✅ | 每5秒广播 `ADMIN_STATUS`，含配置版本号 |
+| 广播确认应答 | ✅ | ACK 机制，10秒超时重发，30秒超时放弃 |
+| AES-GCM 加密 | ❌ | 已去除（精简版） |
+| HMAC 签名 | ❌ | 已去除（精简版） |
+| ACK 确认重传 | ❌ | 已去除（精简版） |
+| 密钥派生 | ❌ | 已去除（精简版） |
+
+### 1.3 设计原则
+
+- **单文件部署**：一个 `.py` 文件包含所有功能，方便集成
+- **零外部数据库**：SQLite 本地存储，无需额外安装
+- **局域网优先**：所有通信基于 UDP/TCP，不依赖互联网
+- **管理员集中控制**：唯一管理员设计，避免多中心混乱
+- **原子更新**：蓝绿部署，确保更新失败可回滚
+
+
+---
+
+## 二、整体架构
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           net_all2.0.py                                   │
+├─────────────────────────────────────────────────────────────────────────────┤
+│  1. 协议层           → MessageType, Message, Protocol                     │
+│  2. 配置管理层       → ConfigManager                                      │
+│  3. 客户端管理层     → ClientInfo, ClientManager                          │
+│  4. UDP广播服务      → BroadcastServer                                    │
+│  5. TCP消息服务      → MessageServer                                      │
+│  6. HTTP文件服务     → FileServerHandler, FileServer                      │
+│  7. 网络管理器       → NetworkManager                                     │
+│  8. 管理员认证       → AdminAuth                                          │
+│  9. 消息存储         → MessageStore                                       │
+│ 10. 更新核心         → ManifestBuilder, Updater                           │
+│ 11. 广播管理器       → AdminBroadcastManager                              │
+│ 12. UI基础窗口       → BaseWindow                                         │
+│ 13. 状态栏组件       → AdminStatusBar                                     │
+│ 14. 管理员窗口       → AdminWindow                                        │
+│ 15. 反馈窗口         → FeedbackWindow                                     │
+│ 16. 主入口           → main()                                             │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+
+## 三、核心类与职责
+
+### 3.1 协议层
+
+| 类/枚举 | 职责 |
+|---------|------|
+| `MessageType` | 定义所有消息类型（21种） |
+| `Message` | 消息数据类，支持 JSON 序列化/反序列化，含唯一 `message_id` |
+| `Protocol` | 工具类：生成本地 ID、解析 ID、提取显示名称 |
+
+### 3.2 配置管理层
+
+| 类 | 职责 |
+|----|------|
+| `ConfigManager` | 单例模式管理配置，含 `manual_admin` 配置（管理员 ID、IP、版本号） |
+
+### 3.3 客户端管理层
+
+| 类 | 职责 |
+|----|------|
+| `ClientInfo` | 客户端信息数据类（ID、名称、IP、端口、管理员标志、在线状态） |
+| `ClientManager` | 管理在线客户端列表，提供 `get_primary_admin()`、`set_primary_admin()`、`clear_primary_admin()` |
+
+### 3.4 网络服务层
+
+| 类 | 职责 |
+|----|------|
+| `BroadcastServer` | UDP 广播服务（端口 12345），发现/宣告设备，每5秒心跳 |
+| `MessageServer` | TCP 消息服务（端口 12346），即时消息收发，离线队列，主动连接 |
+| `FileServer` | HTTP 文件服务（端口 12347），支持断点续传，10分钟无活动自动关闭 |
+| `NetworkManager` | 统一管理以上三个服务，消息信号转发 |
+
+### 3.5 管理员与更新
+
+| 类 | 职责 |
+|----|------|
+| `AdminAuth` | U盘密钥认证（`课表.txt` 内容为 `2025010797@wwx`），2秒轮询扫描 |
+| `AdminBroadcastManager` | 广播历史管理、ACK 确认、超时重发（10秒重发，最多3次，30秒放弃） |
+| `ManifestBuilder` | 生成升级清单（SHA-256 哈希，签名验证） |
+| `Updater` | 接收更新通知 → 验证签名 → 比对哈希 → 下载变更文件 → 原子替换 → 重启 |
+
+### 3.6 UI 层
+
+| 类 | 职责 |
+|----|------|
+| `BaseWindow` | 自定义标题栏基类（无边框窗口） |
+| `AdminStatusBar` | 管理员窗口顶部状态栏（广播进度、在线统计、配置版本） |
+| `AdminWindow` | 管理员控制台窗口（班级列表、聊天、广播、更新、管理员设置） |
+| `FeedbackWindow` | 普通用户反馈窗口（管理员状态、聊天、多行输入） |
+
+
+## 四、依赖环境
+
+### 4.1 Python 版本
+- Python 3.8 或更高版本
+
+### 4.2 必需依赖（pip 安装）
+
+```bash
+pip install PyQt5 requests
+```
+
+| 依赖包 | 用途 |
+|--------|------|
+| `PyQt5` | UI 框架（窗口、控件、事件循环） |
+| `requests` | HTTP 文件下载（更新功能） |
+
+### 4.3 内置依赖（无需额外安装）
+
+| 模块 | 用途 |
+|------|------|
+| `sqlite3` | 消息本地存储 |
+| `socket` | 网络通信（UDP/TCP） |
+| `threading` | 并发处理 |
+| `hashlib` | SHA-256 哈希计算 |
+| `http.server` | HTTP 文件服务 |
+| `subprocess` | 启动更新子进程 |
+
+### 4.4 运行时目录结构
+
+```
+%APPDATA%\WwxAutoSchedule\
+├── messages.db                 # 消息存储数据库
+└── update\                     # 更新目录
+    ├── manifest.json           # 版本清单
+    ├── download\               # 下载临时目录
+    ├── backup\                 # 备份目录
+    ├── delete_list.json        # 待删除文件列表
+    ├── _updater.py             # 更新子进程脚本
+    └── updater.log             # 更新子进程日志
+```
+
+
+## 五、消息协议
+
+### 5.1 消息类型（MessageType）
+
+| 消息类型 | 用途 |
+|----------|------|
+| `ANNOUNCE` | 设备宣告（上线/离线） |
+| `MESSAGE` | 普通私聊消息 |
+| `BROADCAST` | 管理员广播（旧版，保留） |
+| `UPDATE_AVAILABLE` | 新版本通知 |
+| `UPDATE_MANIFEST_REQUEST/RESPONSE` | 清单请求/响应 |
+| `UPDATE_FILE_REQUEST/RESPONSE` | 文件请求/响应 |
+| `ADMIN_SET_REQUEST` | 申请成为管理员（预留） |
+| `ADMIN_SET_CONFIRM` | 确认设置成功，全网同步 |
+| `ADMIN_UNSET` | 取消管理员，全网同步 |
+| `ADMIN_STATUS` | 管理员状态广播（每5秒） |
+| `ADMIN_BROADCAST` | 管理员发送的通知/广播 |
+| `BROADCAST_ACK` | 客户端收到广播的确认回复 |
+| `ADMIN_LOG_REQUEST/RESPONSE` | 远程日志请求/响应 |
+| `STATUS` | 状态查询 |
+
+### 5.2 消息结构（Message）
+
+```python
+@dataclass
+class Message:
+    type: str           # 消息类型（MessageType.value）
+    sender_id: str      # 发送者 ID（格式：班级名@计算机名）
+    sender_name: str    # 发送者显示名称
+    target_id: str      # 目标 ID（"all" 表示广播）
+    content: Any        # 消息内容（字符串或字典）
+    timestamp: str      # 时间戳
+    message_id: str     # 全局唯一 ID（uuid.uuid4()）
+```
+
+### 5.3 ID 格式
+
+- **格式**：`{班级名}@{计算机名}`
+- **示例**：`测试班级@WWX`、`测试班级@帅哥专用电脑`
+- **解析**：`Protocol.parse_id(full_id)` 返回 `(班级名, 计算机名)`
+
+
+## 六、核心 API 接口（供主程序调用）
+
+### 6.1 启动网络模块
+
+```python
+from net_all2.0 import NetworkManager, FeedbackWindow, AdminAuth
+
+# 方式一：启动完整 UI（默认）
+python net_all2.0.py
+
+# 方式二：仅启动网络服务（无 UI）
+network_mgr = NetworkManager()
+network_mgr.start()
+
+# 方式三：自定义启动（在主程序中集成）
+app = QApplication(sys.argv)
+network_mgr = NetworkManager()
+network_mgr.start()
+win = FeedbackWindow()  # 或 AdminWindow()
+win.show()
+```
+
+### 6.2 网络管理器（NetworkManager）
+
+```python
+network_mgr = NetworkManager()
+
+# 启动/停止
+network_mgr.start()
+network_mgr.stop()
+
+# 发送消息
+msg = Message.create(MessageType.MESSAGE, my_id, my_name, target_id, content)
+network_mgr.send_message(msg)
+
+# 获取信息
+my_id = network_mgr.get_my_id()
+my_name = network_mgr.get_my_name()
+online_clients = network_mgr.get_online_clients()
+
+# 文件服务器
+network_mgr.start_file_server()
+network_mgr.stop_file_server()
+url = network_mgr.get_file_server_url()
+
+# 信号（供 UI 连接）
+network_mgr.message_received.connect(on_message_received)
+```
+
+### 6.3 客户端管理器（ClientManager）
+
+```python
+client_mgr = ClientManager()
+
+# 获取当前用户信息
+my_id = client_mgr.get_my_id()
+my_name = client_mgr.get_my_name()
+
+# 在线客户端
+online = client_mgr.get_online_clients()
+admins = client_mgr.get_online_admin()
+first_admin = client_mgr.get_first_online_admin()
+
+# 固定管理员（手动设置）
+primary = client_mgr.get_primary_admin()
+client_mgr.set_primary_admin(admin_id, admin_ip)
+client_mgr.clear_primary_admin()
+
+# 信号
+client_mgr.clients_changed.connect(on_clients_changed)
+client_mgr.client_online.connect(on_client_online)
+client_mgr.client_offline.connect(on_client_offline)
+```
+
+### 6.4 管理员认证（AdminAuth）
+
+```python
+admin_auth = AdminAuth()
+
+# 检查当前是否为管理员模式（U盘已插入）
+if admin_auth.is_admin_mode:
+    # 打开管理员窗口
+    pass
+
+# 信号
+admin_auth.admin_activated.connect(on_admin_activated)
+admin_auth.admin_deactivated.connect(on_admin_deactivated)
+```
+
+### 6.5 更新器（Updater）
+
+```python
+updater = Updater()
+
+# 信号
+updater.update_status.connect(on_update_status)
+updater.update_progress.connect(on_update_progress)
+updater.update_complete.connect(on_update_complete)
+
+# 收到更新通知时自动处理（由 FeedbackWindow 内部调用）
+# 无需手动调用，监听 UPDATE_AVAILABLE 消息即可
+```
+
+### 6.6 消息存储（MessageStore）
+
+```python
+store = MessageStore()
+
+# 保存/查询
+store.save_message(msg)
+msgs = store.get_messages(my_id, target_id, limit=100)
+unread = store.get_unread_count(my_id, target_id)
+store.mark_as_read(my_id, target_id)
+
+# 消息同步（用于双端同步）
+missing = store.sync_messages(my_id, remote_id, remote_message_ids)
+```
+
+
+## 七、关键流程
+
+### 7.1 设备发现流程
+
+```
+设备启动 → BroadcastServer 启动
+→ 每5秒发送 ANNOUNCE（online）
+→ 其他设备收到 ANNOUNCE → ClientManager.update_client()
+→ 30秒超时清理 → 标记离线
+```
+
+### 7.2 消息发送流程（用户 → 管理员）
+
+```
+用户输入消息 → FeedbackWindow._send_message()
+→ 优先查找固定管理员（get_primary_admin()）
+→ 若固定管理员在线 → 发送到固定管理员
+→ 若固定管理员离线 → 提示“管理员离线，消息暂存”
+→ 若无固定管理员 → 查找在线管理员（get_first_online_admin()）
+→ 发送 TCP 消息 → MessageServer.send_message()
+→ 目标在线 → 直接发送
+→ 目标离线 → 存入离线队列（_pending_messages）
+→ 目标上线 → flush_pending_messages() 推送
+→ 同时保存到 MessageStore（本地数据库）
+```
+
+### 7.3 自动更新流程
+
+```
+管理员点击「推送更新」→ 广播 UPDATE_AVAILABLE
+→ 客户端收到 UPDATE_AVAILABLE → Updater.on_update_available()
+→ 下载 manifest.json → 验证签名
+→ 比对本地文件哈希 → 生成 need（下载列表）和 to_delete（删除列表）
+→ 写入 delete_list.json
+→ 如果 only_delete → 跳过下载，直接 apply_update()
+→ 否则下载文件到 download/ 目录 → apply_update()
+→ 启动 _updater.py 子进程（等待2秒，让主程序退出）
+→ 子进程：复制当前目录到 dst + "_new"
+→ 删除 to_delete 文件 → 覆盖 need 文件 → 验证主程序存在
+→ 打包环境（is_frozen=True）→ 原子替换（os.rename）
+→ 开发环境（is_frozen=False）→ 文件覆盖
+→ 启动新程序 → 清理
+→ 若失败 → 回滚（从 _old 恢复）
+```
+
+### 7.4 广播确认流程
+
+```
+管理员点击「广播给所有人」→ AdminBroadcastManager.send_broadcast()
+→ 生成 broadcast_id → 记录到广播历史
+→ 广播 ADMIN_BROADCAST → 等待 ACK
+→ 客户端收到 ADMIN_BROADCAST → 自动回复 BROADCAST_ACK
+→ 管理员收到 ACK → 更新状态栏
+→ 10秒后检查未确认 → 重发（最多3次）
+→ 30秒后超时 → 放弃
+```
+
+### 7.5 管理员设置流程
+
+```
+插入 U盘 → AdminAuth 检测到 key 文件 → 激活管理员模式
+→ 自动切换到 AdminWindow
+→ 点击「设置本机为管理员」→ 二次确认
+→ ConfigManager.set_manual_admin()
+→ ClientManager.set_primary_admin()
+→ 广播 ADMIN_SET_CONFIRM（含 config_version）
+→ 其他客户端收到 → 更新本地固定管理员记录
+→ 状态栏更新配置版本
+```
+
+### 7.6 原子替换原理
+
+```
+当前目录: dst（正在运行）
+新版本目录: dst + "_new"
+备份目录: dst + "_old"
+
+步骤：
+1. shutil.copytree(dst, dst + "_new")          # 复制当前版本
+2. 删除 dst + "_new" 中的多余文件              # 依据 delete_list.json
+3. 复制下载文件到 dst + "_new"                 # 依据 need 列表
+4. 验证 dst + "_new" 中主程序存在
+5. os.rename(dst, dst + "_old")                # 原子操作：当前→备份
+6. os.rename(dst + "_new", dst)                # 原子操作：新版本→当前
+7. 启动 dst 中的主程序
+8. 清理下载目录
+
+# 如果步骤 5 或 6 失败：
+# - 尝试 os.rename(dst + "_old", dst) 回滚
+# - 不会出现"部分更新"的中间状态
+```
+
+
+## 八、日志与调试
+
+### 8.1 日志文件位置
+
+| 日志类型 | 路径 |
+|----------|------|
+| 主程序日志 | `脚本目录/net_all_YYYYMMDD_HHMMSS.log` |
+| 更新子进程日志 | `%APPDATA%\WwxAutoSchedule\update\updater.log` |
+| 删除列表 | `%APPDATA%\WwxAutoSchedule\update\delete_list.json` |
+
+### 8.2 关键日志关键字
+
+| 关键字 | 含义 |
+|--------|------|
+| `[广播] 发送 ADMIN_STATUS` | 管理员状态广播 |
+| `[广播] 已发送 #bcast_X` | 广播消息已发送 |
+| `[广播] 超时放弃` | 广播确认超时 |
+| `[下载] 准备下载 X 个文件` | 开始下载 |
+| `[下载] ✅ 成功` | 文件下载成功 |
+| `仅删除模式：需要删除 X 个文件` | 只删不下载 |
+| `原子替换成功` | 打包环境更新成功 |
+| `文件覆盖模式` | 开发环境更新 |
+| `错误: 新目录中缺少主程序` | 更新验证失败 |
+
+
+## 九、与主程序融合指南
+
+### 9.1 融合前准备
+
+1. **确认主程序入口**：主程序应有 `main()` 或 `QApplication` 实例。
+2. **确认网络端口**：
+   - UDP 广播：`12345`
+   - TCP 消息：`12346`
+   - HTTP 文件：`12347`
+   - 确保这些端口未被占用。
+3. **确认 U盘密钥文件**：根目录需包含 `课表.txt`，内容为 `2025010797@wwx`。
+
+### 9.2 融合步骤
+
+**步骤 1：将 `net_all2.0.py` 放入主程序项目目录**
+
+建议放在 `network/` 或 `modules/` 子目录中，或直接放在主程序同目录。
+
+**步骤 2：在主程序中导入网络模块**
+
+```python
+# 在主程序入口文件中
+import sys
+from PyQt5.QtWidgets import QApplication
+from network.net_all2 import NetworkManager, FeedbackWindow, AdminAuth
+```
+
+**步骤 3：在主程序启动时初始化网络模块**
+
+```python
+# 在 main() 函数中
+app = QApplication(sys.argv)
+
+# 初始化网络管理器
+network_mgr = NetworkManager()
+network_mgr.start()
+
+# 检查管理员状态
+admin_auth = AdminAuth()
+if admin_auth.is_admin_mode:
+    win = AdminWindow()
+else:
+    win = FeedbackWindow()
+
+win.show()
+sys.exit(app.exec_())
+```
+
+**步骤 4：连接信号（可选，用于主程序与网络模块交互）**
+
+```python
+# 示例：主程序接收网络消息
+network_mgr.message_received.connect(on_network_message)
+```
+
+**步骤 5：在程序退出时停止网络服务**
+
+```python
+def on_exit():
+    network_mgr.stop()
+app.aboutToQuit.connect(on_exit)
+```
+
+### 9.3 融合注意事项
+
+| 注意点 | 说明 |
+|--------|------|
+| **单例冲突** | `ConfigManager`、`ClientManager`、`BroadcastServer`、`MessageServer`、`FileServer`、`NetworkManager`、`AdminAuth`、`Updater`、`MessageStore` 均为单例，主程序中只需实例化一次 |
+| **QApplication 实例** | 网络模块不创建 `QApplication`，需要主程序传入已创建的 `app` 实例 |
+| **日志系统** | 网络模块使用 `logging` 模块，会添加文件 handler；主程序如需统一日志，可获取 root logger |
+| **线程安全** | 网络模块内部使用 `threading.Lock` 保证连接管理安全，主程序无需额外处理 |
+| **U盘扫描** | `AdminAuth` 每 2 秒扫描 U盘，主程序启动后会自动运行，无需额外调用 |
+| **窗口切换** | 普通窗口 ↔ 管理员窗口切换由 `admin_activated` / `admin_deactivated` 信号自动触发 |
+
+### 9.4 常见融合问题
+
+| 问题 | 解决方案 |
+|------|----------|
+| 端口被占用 | 修改 `BROADCAST_PORT`、`TCP_PORT`、`HTTP_PORT` 常量 |
+| 日志文件路径冲突 | 修改 `log_path` 生成逻辑，或使用主程序日志系统 |
+| U盘扫描影响性能 | 调整 `AdminAuth._scan_timer.start(2000)` 间隔（单位 ms） |
+| 窗口关闭逻辑冲突 | 检查 `WA_DeleteOnClose` 设置，确保窗口正确销毁 |
+
+
+## 十、测试验证
+
+### 10.1 单元测试建议
+
+| 测试项 | 验证方法 |
+|--------|----------|
+| UDP 发现 | 两台电脑运行，查看终端日志是否有 `[ClientManager] 新客户端加入` |
+| TCP 消息 | 管理员窗口发送消息，普通窗口接收 |
+| 文件上传 | 管理员点击「上传新版本」，检查 `%APPDATA%\WwxAutoSchedule\update\` 目录 |
+| 增量更新 | 修改 `main.dist` 中文件，再次上传，验证只下载变化文件 |
+| 文件删除 | 删除 `main.dist` 中文件，验证客户端同步删除 |
+| 广播确认 | 管理员发送广播，查看状态栏确认进度 |
+| 管理员设置 | 插入 U盘 → 设置管理员 → 拔出 U盘 → 验证普通窗口 |
+| 原子替换 | 打包后测试，观察 `dst + "_new"` 和 `dst + "_old"` 目录 |
+
+### 10.2 测试启动指令
+
+```
+【调试启动指令 - 最终版】
+
+一、代码状态
+- net_all2.0.py 已包含所有功能
+- 已修复：第二次更新取消误触、进度对话框空白、用户消息不显示、文件散落
+- 已新增：设置唯一管理员、广播状态栏、ACK确认、管理员状态广播
+- 已优化：管理员窗口布局、普通用户窗口布局
+
+二、测试流程
+1. 管理员插 U盘 → 运行程序 → 自动弹出管理员窗口
+2. 客户端运行程序 → 显示普通反馈窗口
+3. 管理员点击「设置本机为管理员」→ 全网同步
+4. 管理员点击「上传新版本」→ 选择 main.dist 文件夹
+5. 管理员点击「推送更新」→ 客户端自动下载更新
+6. 验证进度对话框立即显示文字
+7. 验证第二次更新（增量更新）正常
+8. 验证用户发送消息后自己能看到
+9. 验证广播给所有人 → 状态栏显示确认进度
+
+三、如果测试失败，请提供：
+1. 客户端完整终端日志
+2. %APPDATA%\WwxAutoSchedule\update\updater.log
+3. 截图（界面布局、对话框、错误提示等）
+```
+
+
+## 十一、附录
+
+### 11.1 关键常量
+
+| 常量 | 值 | 用途 |
+|------|-----|------|
+| `BROADCAST_PORT` | 12345 | UDP 广播端口 |
+| `TCP_PORT` | 12346 | TCP 消息端口 |
+| `HTTP_PORT` | 12347 | HTTP 文件服务端口 |
+| `BROADCAST_ADDRESS` | 255.255.255.255 | UDP 广播地址 |
+| `ADMIN_KEY` | 2025010797@wwx | U盘密钥内容 |
+| `KEY_FILE_NAME` | 课表.txt | U盘密钥文件名 |
+| 更新检查间隔 | 10 秒 | 更新超时 |
+| 广播重发间隔 | 10 秒 | ACK 超时重发 |
+| 心跳间隔 | 5 秒 | UDP 宣告频率 |
+| 超时清理 | 90 秒 | 客户端离线判定 |
+
+### 11.2 文件结构速查
+
+| 区域 | 内容 |
+|------|------|
+| 开头（第 1-40 行） | 导入语句、日志配置 |
+| 协议层（第 42-135 行） | `MessageType`、`Message`、`Protocol` |
+| 配置层（第 137-243 行） | `ConfigManager` |
+| 客户端管理（第 245-434 行） | `ClientInfo`、`ClientManager` |
+| UDP广播（第 436-714 行） | `BroadcastServer` |
+| TCP消息（第 716-1076 行） | `MessageServer` |
+| HTTP文件（第 1078-1264 行） | `FileServerHandler`、`FileServer` |
+| 网络管理器（第 1266-1384 行） | `NetworkManager` |
+| 管理员认证（第 1386-1496 行） | `AdminAuth` |
+| 消息存储（第 1498-1736 行） | `MessageStore` |
+| 更新核心（第 1738-2350 行） | `ManifestBuilder`、`Updater` |
+| 广播管理器（第 2352-2490 行） | `AdminBroadcastManager` |
+| UI基础（第 2492-2560 行） | `BaseWindow` |
+| 状态栏（第 2562-2618 行） | `AdminStatusBar` |
+| 管理员窗口（第 2620-3090 行） | `AdminWindow` |
+| 反馈窗口（第 3092-3350 行） | `FeedbackWindow` |
+| 主入口（第 3352-3380 行） | `main()` |
+
+### 11.3 信号与槽速查
+
+| 信号 | 发射者 | 接收者 | 用途 |
+|------|--------|--------|------|
+| `admin_activated` | `AdminAuth` | `FeedbackWindow` | 切换管理员窗口 |
+| `admin_deactivated` | `AdminAuth` | `AdminWindow` | 关闭管理员窗口 |
+| `admin_status_changed` | `AdminAuth` | UI | 管理员状态变化 |
+| `message_received` | `MessageServer` → `NetworkManager` | UI | 收到消息 |
+| `clients_changed` | `ClientManager` | UI | 在线列表变化 |
+| `client_online` / `client_offline` | `ClientManager` | UI | 单个客户端上下线 |
+| `update_status` / `update_progress` / `update_complete` | `Updater` | UI | 更新进度 |
+| `broadcast_status_updated` | `AdminBroadcastManager` | `AdminStatusBar` | 广播状态更新 |
+| `window_closed` | `AdminWindow` | `FeedbackWindow` | 管理员窗口关闭 |
+| `server_started` / `server_stopped` | `FileServer` | UI | 文件服务器状态 |
+
+---
+
+## 十二、下一步工作
+
+### 融合主程序 TODO
+
+1. [ ] 将 `net_all2.0.py` 放入主程序项目目录
+2. [ ] 在主程序 `requirements.txt` 中添加 `PyQt5` 和 `requests`
+3. [ ] 在主程序入口中初始化 `NetworkManager`
+4. [ ] 根据主程序需求决定是否显示 UI 窗口
+5. [ ] 连接网络信号到主程序逻辑
+6. [ ] 测试完整流程（U盘认证、消息、更新）
+7. [ ] 处理可能的端口冲突
+8. [ ] 统一日志系统
+
+---
+
+**文档结束** | **版本**：8.0 | **日期**：2026-08-28 | **状态**：待融合

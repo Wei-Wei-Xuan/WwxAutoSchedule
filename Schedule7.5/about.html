@@ -1,0 +1,1261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wwx 自动课表 · 开发历程时间线</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bg0: '#0b0e17',
+            bg1: '#1a1f2e',
+            surface: 'rgba(255,255,255,0.04)',
+            'surface-2': 'rgba(255,255,255,0.07)',
+            border: 'rgba(255,255,255,0.08)',
+            text: '#e2e8f0',
+            'text-muted': '#94a3b8',
+            blue: '#4f8cf7',
+            purple: '#8b5cf6',
+            cyan: '#06b6d4',
+            gold: '#f59e0b',
+            gray: '#64748b',
+          },
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
+            mono: ['"SF Mono"', '"JetBrains Mono"', 'Consolas', 'monospace'],
+          },
+        }
+      }
+    }
+  </script>
+  <style>
+    /* ========== 防御性底模 ========== */
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+    img,
+    video {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+    body {
+      overflow-wrap: break-word;
+    }
+    /* ========== 全局 ========== */
+    html {
+      scroll-behavior: smooth;
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #e2e8f0;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% 0%, rgba(79, 140, 247, 0.15), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 80% 10%, rgba(139, 92, 246, 0.12), transparent 60%),
+        radial-gradient(ellipse 70% 50% at 50% 100%, rgba(6, 182, 212, 0.08), transparent 60%),
+        linear-gradient(180deg, #0b0e17 0%, #1a1f2e 100%);
+      background-attachment: fixed;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    /* 背景光斑装饰 */
+    .bg-orbs {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+    .bg-orbs::before,
+    .bg-orbs::after {
+      content: '';
+      position: absolute;
+      border-radius: 50%;
+      filter: blur(80px);
+      opacity: 0.4;
+      animation: floatOrb 20s ease-in-out infinite;
+    }
+    .bg-orbs::before {
+      width: 400px;
+      height: 400px;
+      background: radial-gradient(circle, rgba(79, 140, 247, 0.4), transparent 70%);
+      top: 10%;
+      left: -100px;
+    }
+    .bg-orbs::after {
+      width: 500px;
+      height: 500px;
+      background: radial-gradient(circle, rgba(139, 92, 246, 0.3), transparent 70%);
+      bottom: 10%;
+      right: -150px;
+      animation-delay: -10s;
+    }
+    @keyframes floatOrb {
+      0%,
+      100% {
+        transform: translate(0, 0) scale(1);
+      }
+      33% {
+        transform: translate(40px, -30px) scale(1.1);
+      }
+      66% {
+        transform: translate(-30px, 20px) scale(0.95);
+      }
+    }
+    /* ========== 顶部标题区 ========== */
+    .hero {
+      position: relative;
+      padding: 80px 24px 60px;
+      text-align: center;
+      overflow: hidden;
+    }
+    .hero-watermark {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: clamp(180px, 30vw, 420px);
+      font-weight: 900;
+      line-height: 1;
+      letter-spacing: -0.05em;
+      background: linear-gradient(135deg, rgba(79, 140, 247, 0.12), rgba(139, 92, 246, 0.12), rgba(6, 182, 212, 0.12));
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      user-select: none;
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .hero-title {
+      position: relative;
+      font-size: clamp(2rem, 5vw, 3.5rem);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #fff 0%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 12px;
+    }
+    .hero-subtitle {
+      position: relative;
+      font-size: clamp(0.95rem, 1.6vw, 1.15rem);
+      color: #94a3b8;
+      max-width: 560px;
+      margin: 0 auto;
+      line-height: 1.7;
+    }
+    .hero-badge-row {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 28px;
+      flex-wrap: wrap;
+    }
+    /* ========== Tab 栏 ========== */
+    .tab-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      display: flex;
+      justify-content: center;
+      padding: 16px 24px;
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      background: rgba(11, 14, 23, 0.6);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .tab-inner {
+      display: flex;
+      gap: 6px;
+      padding: 6px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+      overflow-x: auto;
+      max-width: 100%;
+      scrollbar-width: none;
+    }
+    .tab-inner::-webkit-scrollbar {
+      display: none;
+    }
+    .tab-btn {
+      flex-shrink: 0;
+      padding: 10px 20px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      color: #94a3b8;
+      background: transparent;
+      border: none;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      white-space: nowrap;
+    }
+    .tab-btn:hover {
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .tab-btn.active {
+      color: #fff;
+      background: linear-gradient(135deg, rgba(79, 140, 247, 0.3), rgba(139, 92, 246, 0.3));
+      box-shadow: 0 0 20px rgba(79, 140, 247, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    }
+    /* ========== 主布局 ========== */
+    .timeline-wrap {
+      position: relative;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 60px 24px 120px;
+      display: grid;
+      grid-template-columns: 1fr 180px;
+      gap: 40px;
+    }
+    @media (max-width: 900px) {
+      .timeline-wrap {
+        grid-template-columns: 1fr;
+      }
+    }
+    /* ========== 时间线主体 ========== */
+    .timeline-main {
+      position: relative;
+      min-width: 0;
+    }
+    /* 阶段分组 */
+    .stage-group {
+      margin-bottom: 48px;
+    }
+    .stage-header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 28px;
+      cursor: pointer;
+      user-select: none;
+      padding: 16px 20px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 16px;
+      backdrop-filter: blur(10px);
+      transition: all 0.3s ease;
+    }
+    .stage-header:hover {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.1);
+    }
+    .stage-icon {
+      width: 48px;
+      height: 48px;
+      display: grid;
+      place-items: center;
+      border-radius: 14px;
+      font-size: 22px;
+      flex-shrink: 0;
+    }
+    .stage-icon.gray {
+      background: rgba(100, 116, 139, 0.15);
+      box-shadow: 0 0 20px rgba(100, 116, 139, 0.2);
+    }
+    .stage-icon.purple {
+      background: rgba(139, 92, 246, 0.15);
+      box-shadow: 0 0 20px rgba(139, 92, 246, 0.2);
+    }
+    .stage-icon.cyan {
+      background: rgba(6, 182, 212, 0.15);
+      box-shadow: 0 0 20px rgba(6, 182, 212, 0.2);
+    }
+    .stage-icon.gold {
+      background: rgba(245, 158, 11, 0.15);
+      box-shadow: 0 0 20px rgba(245, 158, 11, 0.2);
+    }
+    .stage-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .stage-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: #f1f5f9;
+      margin-bottom: 4px;
+    }
+    .stage-desc {
+      font-size: 0.85rem;
+      color: #64748b;
+    }
+    .stage-toggle {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      color: #94a3b8;
+      transition: all 0.3s ease;
+      flex-shrink: 0;
+    }
+    .stage-header.collapsed .stage-toggle {
+      transform: rotate(-90deg);
+    }
+    .stage-content {
+      transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+      overflow: hidden;
+    }
+    .stage-content.collapsed {
+      max-height: 0 !important;
+      opacity: 0;
+      margin-bottom: 0;
+    }
+    /* 时间线容器 */
+    .timeline-list {
+      position: relative;
+      padding: 20px 0;
+    }
+    /* 中央竖线 */
+    .timeline-line {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      transform: translateX(-50%);
+      background: linear-gradient(180deg,
+          rgba(100, 116, 139, 0.3) 0%,
+          rgba(100, 116, 139, 0.5) 25%,
+          rgba(139, 92, 246, 0.5) 25%,
+          rgba(139, 92, 246, 0.5) 55%,
+          rgba(6, 182, 212, 0.5) 55%,
+          rgba(6, 182, 212, 0.5) 80%,
+          rgba(245, 158, 11, 0.5) 80%,
+          rgba(245, 158, 11, 0.7) 100%);
+      border-radius: 2px;
+    }
+    .timeline-line::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 30%;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.3), transparent);
+      animation: lineFlow 4s ease-in-out infinite;
+      border-radius: 2px;
+    }
+    @keyframes lineFlow {
+      0% {
+        transform: translateY(-100%);
+      }
+      100% {
+        transform: translateY(400%);
+      }
+    }
+    /* 卡片项 */
+    .tl-item {
+      position: relative;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 40px;
+      margin-bottom: 32px;
+      opacity: 0;
+      transform: translateY(30px);
+      transition: opacity 0.6s ease, transform 0.6s ease;
+    }
+    .tl-item.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .tl-item.full-width {
+      grid-template-columns: 1fr;
+    }
+    /* 节点圆点 */
+    .tl-dot {
+      position: absolute;
+      left: 50%;
+      top: 28px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      border: 3px solid #0b0e17;
+    }
+    .tl-dot.gray {
+      background: #64748b;
+      box-shadow: 0 0 16px rgba(100, 116, 139, 0.6);
+    }
+    .tl-dot.purple {
+      background: #8b5cf6;
+      box-shadow: 0 0 20px rgba(139, 92, 246, 0.7);
+    }
+    .tl-dot.cyan {
+      background: #06b6d4;
+      box-shadow: 0 0 20px rgba(6, 182, 212, 0.7);
+    }
+    .tl-dot.gold {
+      background: #f59e0b;
+      box-shadow: 0 0 24px rgba(245, 158, 11, 0.8);
+      width: 24px;
+      height: 24px;
+      top: 25px;
+    }
+    /* 卡片 */
+    .tl-card {
+      position: relative;
+      padding: 24px 28px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 18px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .tl-card:hover {
+      transform: translateY(-4px) scale(1.01);
+      border-color: rgba(255, 255, 255, 0.15);
+      background: rgba(255, 255, 255, 0.05);
+      box-shadow:
+        0 20px 40px rgba(0, 0, 0, 0.3),
+        0 0 0 1px rgba(255, 255, 255, 0.05);
+    }
+    /* 左右交替 */
+    .tl-item:nth-child(odd) .tl-card {
+      grid-column: 1;
+    }
+    .tl-item:nth-child(even) .tl-card {
+      grid-column: 2;
+    }
+    .tl-item.full-width .tl-card {
+      grid-column: 1 / -1;
+    }
+    /* 卡片悬停时对应颜色发光 */
+    .tl-card.gray:hover {
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3), 0 0 30px rgba(100, 116, 139, 0.15);
+      border-color: rgba(100, 116, 139, 0.3);
+    }
+    .tl-card.purple:hover {
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3), 0 0 30px rgba(139, 92, 246, 0.2);
+      border-color: rgba(139, 92, 246, 0.35);
+    }
+    .tl-card.cyan:hover {
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3), 0 0 30px rgba(6, 182, 212, 0.2);
+      border-color: rgba(6, 182, 212, 0.35);
+    }
+    .tl-card.gold:hover {
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3), 0 0 40px rgba(245, 158, 11, 0.25);
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+    /* 版本徽章 */
+    .ver-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px 6px 10px;
+      border-radius: 999px;
+      font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      margin-bottom: 14px;
+      position: relative;
+      overflow: hidden;
+    }
+    .ver-badge::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: -100%;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.15), transparent);
+      transition: left 0.6s ease;
+    }
+    .tl-card:hover .ver-badge::before {
+      left: 100%;
+    }
+    .ver-badge .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .ver-badge.gray {
+      background: linear-gradient(135deg, rgba(100, 116, 139, 0.2), rgba(100, 116, 139, 0.08));
+      color: #cbd5e1;
+      border: 1px solid rgba(100, 116, 139, 0.3);
+    }
+    .ver-badge.gray .dot {
+      background: #64748b;
+      box-shadow: 0 0 8px rgba(100, 116, 139, 0.8);
+    }
+    .ver-badge.purple {
+      background: linear-gradient(135deg, rgba(139, 92, 246, 0.25), rgba(139, 92, 246, 0.08));
+      color: #ddd6fe;
+      border: 1px solid rgba(139, 92, 246, 0.35);
+    }
+    .ver-badge.purple .dot {
+      background: #8b5cf6;
+      box-shadow: 0 0 10px rgba(139, 92, 246, 0.9);
+    }
+    .ver-badge.cyan {
+      background: linear-gradient(135deg, rgba(6, 182, 212, 0.25), rgba(6, 182, 212, 0.08));
+      color: #a5f3fc;
+      border: 1px solid rgba(6, 182, 212, 0.35);
+    }
+    .ver-badge.cyan .dot {
+      background: #06b6d4;
+      box-shadow: 0 0 10px rgba(6, 182, 212, 0.9);
+    }
+    .ver-badge.gold {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.3), rgba(245, 158, 11, 0.1));
+      color: #fde68a;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+    }
+    .ver-badge.gold .dot {
+      background: #f59e0b;
+      box-shadow: 0 0 12px rgba(245, 158, 11, 1);
+    }
+    /* 卡片内容 */
+    .tl-title {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: #f1f5f9;
+      margin-bottom: 10px;
+      line-height: 1.5;
+    }
+    .tl-desc {
+      font-size: 0.92rem;
+      line-height: 1.75;
+      color: #94a3b8;
+    }
+    /* v6.0+ 里程碑特殊样式 */
+    .milestone-card {
+      padding: 36px 40px !important;
+      background:
+        linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(245, 158, 11, 0.02)),
+        rgba(255, 255, 255, 0.03) !important;
+      border-color: rgba(245, 158, 11, 0.3) !important;
+      position: relative;
+      overflow: hidden;
+    }
+    .milestone-card::before {
+      content: '🏆';
+      position: absolute;
+      right: 24px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 80px;
+      opacity: 0.08;
+      pointer-events: none;
+    }
+    .milestone-card .ver-badge {
+      font-size: 1rem;
+      padding: 8px 20px 8px 12px;
+    }
+    .milestone-card .tl-title {
+      font-size: 1.4rem;
+      background: linear-gradient(135deg, #fde68a, #f59e0b);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .milestone-card .tl-desc {
+      font-size: 1rem;
+      color: #cbd5e1;
+    }
+    /* ========== 右侧导航 ========== */
+    .side-nav {
+      position: sticky;
+      top: 100px;
+      align-self: start;
+      max-height: calc(100vh - 140px);
+      overflow-y: auto;
+      padding-right: 8px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
+    }
+    .side-nav::-webkit-scrollbar {
+      width: 4px;
+    }
+    .side-nav::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .side-nav::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 4px;
+    }
+    .nav-label {
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #475569;
+      margin-bottom: 12px;
+      padding-left: 8px;
+    }
+    .nav-group {
+      margin-bottom: 20px;
+    }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      position: relative;
+    }
+    .nav-item:hover {
+      background: rgba(255, 255, 255, 0.05);
+    }
+    .nav-item:hover .nav-ver {
+      color: #e2e8f0;
+    }
+    .nav-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 2px solid #0b0e17;
+      transition: all 0.3s ease;
+      position: relative;
+    }
+    .nav-dot.gray {
+      background: #64748b;
+    }
+    .nav-dot.purple {
+      background: #8b5cf6;
+    }
+    .nav-dot.cyan {
+      background: #06b6d4;
+    }
+    .nav-dot.gold {
+      background: #f59e0b;
+    }
+    .nav-ver {
+      font-family: "SF Mono", "JetBrains Mono", Consolas, monospace;
+      font-size: 0.82rem;
+      font-weight: 500;
+      color: #64748b;
+      transition: all 0.3s ease;
+      white-space: nowrap;
+    }
+    .nav-item.active .nav-dot {
+      transform: scale(1.3);
+    }
+    .nav-item.active.gray .nav-dot {
+      box-shadow: 0 0 14px rgba(100, 116, 139, 0.9);
+    }
+    .nav-item.active.purple .nav-dot {
+      box-shadow: 0 0 16px rgba(139, 92, 246, 0.9);
+    }
+    .nav-item.active.cyan .nav-dot {
+      box-shadow: 0 0 16px rgba(6, 182, 212, 0.9);
+    }
+    .nav-item.active.gold .nav-dot {
+      box-shadow: 0 0 20px rgba(245, 158, 11, 1);
+    }
+    .nav-item.active .nav-ver {
+      color: #f1f5f9;
+      font-weight: 700;
+    }
+    /* 移动端隐藏侧导 */
+    @media (max-width: 900px) {
+      .side-nav {
+        display: none;
+      }
+    }
+    /* ========== 移动端单列布局 ========== */
+    @media (max-width: 768px) {
+      .timeline-line {
+        left: 20px;
+      }
+      .tl-item {
+        grid-template-columns: 1fr !important;
+        gap: 0;
+        padding-left: 52px;
+        margin-bottom: 24px;
+      }
+      .tl-item .tl-card {
+        grid-column: 1 / -1 !important;
+      }
+      .tl-dot {
+        left: 20px !important;
+        top: 24px !important;
+      }
+      .milestone-card {
+        padding: 24px 20px !important;
+      }
+      .milestone-card::before {
+        font-size: 50px;
+        right: 12px;
+      }
+      .hero {
+        padding: 50px 20px 40px;
+      }
+      .timeline-wrap {
+        padding: 30px 16px 80px;
+      }
+    }
+    /* ========== 页脚 ========== */
+    .footer {
+      text-align: center;
+      padding: 40px 24px 60px;
+      color: #475569;
+      font-size: 0.85rem;
+      position: relative;
+      z-index: 1;
+    }
+  </style>
+</head>
+<body>
+  <!-- 背景光斑 -->
+  <div class="bg-orbs"></div>
+  <!-- 顶部 Hero -->
+  <header class="hero">
+    <div class="hero-watermark" aria-hidden="true">v7.5</div>
+    <h1 class="hero-title">Wwx 自动课表 · 开发历程</h1>
+    <p class="hero-subtitle">HTML 我技术不太行，直白来说，整个这个介绍文档是 AI 写的，但是我敢说，每一段文字都是我亲手敲上去的。编程的过程本来就有许多的难忘经历与回忆，值得分享出来。</p>
+    <div class="hero-badge-row">
+      <span class="ver-badge gray"><span class="dot"></span>13 个版本</span>
+      <span class="ver-badge purple"><span class="dot"></span>4 个阶段</span>
+      <span class="ver-badge cyan"><span class="dot"></span>持续迭代</span>
+    </div>
+  </header>
+  <!-- Tab 栏 -->
+  <nav class="tab-bar" id="tabBar">
+    <div class="tab-inner">
+      <button class="tab-btn active" data-filter="all">全部版本</button>
+      <button class="tab-btn" data-filter="stage-1">🌱 早期探索</button>
+      <button class="tab-btn" data-filter="stage-2">🚀 功能扩展</button>
+      <button class="tab-btn" data-filter="stage-3">⚡ 全面优化</button>
+      <button class="tab-btn" data-filter="stage-4">🌟 里程碑</button>
+    </div>
+  </nav>
+  <!-- 主体 -->
+  <div class="timeline-wrap">
+    <!-- 时间线 -->
+    <main class="timeline-main" id="timelineMain">
+      <!-- 阶段 1：早期探索 -->
+      <section class="stage-group" data-stage="stage-1" id="stage-1">
+        <div class="stage-header" data-toggle="stage-1">
+          <div class="stage-icon gray">🌱</div>
+          <div class="stage-info">
+            <div class="stage-title">早期探索</div>
+            <div class="stage-desc">v0.5 ~ v2.0 · 3 个版本 · 从零到一的雏形</div>
+          </div>
+          <div class="stage-toggle">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+        </div>
+        <div class="stage-content">
+          <div class="timeline-list">
+            <div class="timeline-line"></div>
+            <article class="tl-item" id="ver-0.5" data-version="v0.5">
+              <div class="tl-dot gray"></div>
+              <div class="tl-card gray">
+                <div class="ver-badge gray"><span class="dot"></span>v0.5</div>
+                <h3 class="tl-title">梦开始的地方</h3>
+                <p class="tl-desc">其实 0.5
+                  版本，或者说整个项目梦开始的地方，我应该好好谢谢范老师以及艾黎老师。她们曾向我们阐释过过往学长的辉煌经历，也算帮我验证了写课表程序的可行性。于是我索性就着自学一段时间的 Python 开始了这一个项目。
+                </p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-1.0" data-version="v1.0">
+              <div class="tl-dot gray"></div>
+              <div class="tl-card gray">
+                <div class="ver-badge gray"><span class="dot"></span>v1.0</div>
+                <h3 class="tl-title">设置面板与记忆功能</h3>
+                <p class="tl-desc">依稀记得 1.0 版本是我第一个放到班里的版本。当时台风天只用了两天，也还好只用了两天，因为我忘记设置字体大小了，巨小一个字体，后排我自己根本看不到。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-2.0" data-version="v2.0">
+              <div class="tl-dot gray"></div>
+              <div class="tl-card gray">
+                <div class="ver-badge gray"><span class="dot"></span>v2.0</div>
+                <h3 class="tl-title">智能提醒与字体定制</h3>
+                <p class="tl-desc">台风假，我加急升级了课表到 2.0，新增了闪烁消失这个功能，这一个不起眼的功能，我可花了一个小时左右的时间，真是纯手搓，那个 for
+                  循环简直可以去出个信竞题目了。另外，加急更新了字体大小，可以自行调整。</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <!-- 阶段 2：功能扩展 -->
+      <section class="stage-group" data-stage="stage-2" id="stage-2">
+        <div class="stage-header" data-toggle="stage-2">
+          <div class="stage-icon purple">🚀</div>
+          <div class="stage-info">
+            <div class="stage-title">功能扩展</div>
+            <div class="stage-desc">v2.5 ~ v5.8 · 8 个版本 · 开疆拓土的爆发期</div>
+          </div>
+          <div class="stage-toggle">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+        </div>
+        <div class="stage-content">
+          <div class="timeline-list">
+            <div class="timeline-line"></div>
+            <article class="tl-item" id="ver-2.5" data-version="v2.5">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v2.5</div>
+                <h3 class="tl-title">初探收作业模式</h3>
+                <p class="tl-desc">
+                  当初高一上时，部分老师是会要求第一节晚修收作业的，有的第一节，有的第二节。收作业模式就是为了适应当时环境而特意写的，不过输入的方式可能有点奇怪，似乎除了身为语文课代表的我会用，其他人都没有用过，哈哈。
+                </p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-3.0" data-version="v3.0">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v3.0</div>
+                <h3 class="tl-title">收作业模式打磨完善</h3>
+                <p class="tl-desc">然后我继续打磨了一下收作业模式，尽管还是没什么人用。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-4.0" data-version="v4.0">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v4.0</div>
+                <h3 class="tl-title">自动开关机</h3>
+                <p class="tl-desc">到了 4.0，加入了自动开关机功能，其实中间有几个版本已经丢失了，基本上都是细节的优化以及稳定性的提升。比如我印象最深刻的就是一个显示时间的
+                  Label，我很粗心的把它设计为了创建，换言之，每秒钟它都会新建一个
+                  Label，覆盖原来的，在使用半天之后，电脑终于不堪重负，渲染不出来了。这也是非常有意思的翻车。然后自动开关机挺难办的，在我电脑里调试的时候，时不时的就被 360 丢到小黑屋去了，还好当时学校电脑没有
+                  360。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.0" data-version="v5.0">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.0</div>
+                <h3 class="tl-title">PyQt5 全面重构</h3>
+                <p class="tl-desc">到了 5.0，迎来真正的重构。我用 PyQt5 这一个库全新升级了界面。你可以理解为 5.0 以前的版本是 Win95 时代的风格（本身就是用 TK 写的）全面升级成
+                  PyQt5，花了很多很多时间，但是成品也确实能接近市面上的主流软件，那种优雅的感觉。我也加入了创建导入课表的功能，虽然当时写得十分简陋，导入课表可能要花不少时间，错一个重新来。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.1" data-version="v5.1">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.1</div>
+                <h3 class="tl-title">多分辨率适配</h3>
+                <p class="tl-desc">很可惜，5.0 是翻车的。我重构的时候忘记加入屏幕自适应了。在我家电脑上优雅展示，在学校电脑上缩成一团。于是 5.1（在编程社加急手搓的）
+                  飞速加入多分辨率适配，真是非常粗心的翻车。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.2" data-version="v5.2">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.2</div>
+                <h3 class="tl-title">稳定性提升</h3>
+                <p class="tl-desc">
+                  我全面升级了时间的校对。我采用的是竖版课表，占用较大屏幕，初心是为了让后排也能轻松看到，但这需要课前最小化，课后恢复，这一个时间逻辑十分复杂，在录入的时候需要挨个计算存储，这个版本，我校对了所有时间，彻底解决了这一个问题。
+                </p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.3" data-version="v5.3">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.3</div>
+                <h3 class="tl-title">功能大丰富</h3>
+                <p class="tl-desc">
+                  这个版本我加入了放学窗口，（本质就是一个黑乎乎的窗口）但它可以获取天气信息（这里致谢@ZRJ)她提的提升需求，不过实现过程历经艰险，网上免费的、稳定的天气提供网站，我找了，很久。这个版本也加入了我手搓的倒计时和简易计算机（真的很难用，凑数用的其实)。
+                </p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.4" data-version="v5.4">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.4</div>
+                <h3 class="tl-title">语音唤醒实验</h3>
+                <p class="tl-desc">这个版本，我按照我的构想加入了语音唤醒功能。在我家电脑测试时，准确率能 90%
+                  以上，然而过拟合了，来到学校，在课上误触了好几回，我赶忙把它默认为关闭。经测试，以我的能力，与六七百份训练的样本远远不够。5.4~5.5 版本均还有语音唤醒的身影，但本质是不能用、不好用的。5.5
+                  往后移除了。确实是实力问题，有能力的同学可以随我一同 struggle。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.5" data-version="v5.5">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.5</div>
+                <h3 class="tl-title">细节修复与代码清理</h3>
+                <p class="tl-desc">5.5 版本修复了心理课、社团课的显示问题，对当时的语音底层代码进行了优化，不会因为开启语音唤醒导致有些变卡。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.6" data-version="v5.6">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.6</div>
+                <h3 class="tl-title">顶部横条显示模式</h3>
+                <p class="tl-desc">这个版本我特地最先添加了横条显示模式。起因便是高一下学考，在高三（3）班自习，被 ClassIsLand 震撼到了，它的横版似乎比我想象的要优雅。于是 26 至 27
+                  年这个暑假，我第一个优化的便是横版显示。不过为了初心不忘，我依然保留着竖版较大的课表，方便后排同学观看。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.7" data-version="v5.7">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.7</div>
+                <h3 class="tl-title">自动关机彻底翻新</h3>
+                <p class="tl-desc">
+                  这个版本彻底更新了自动关机，它不再是简单的输入时间，我为它设计了整套的图形化展示，让用户能清楚的知道什么时间段电脑会怎么样？然而自动开机是一个“世纪难题”，它需要写入电脑最底层才能实现开机，否则我们能做的只有让它睡眠，这并不好，所以我并没有加入开机功能。（其实还有别的方法，比如网络唤醒，但更不现实）
+                </p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-5.8" data-version="v5.8">
+              <div class="tl-dot purple"></div>
+              <div class="tl-card purple">
+                <div class="ver-badge purple"><span class="dot"></span>v5.8</div>
+                <h3 class="tl-title">课表录入界面重写</h3>
+                <p class="tl-desc">这个版本我完全重写了课表录入界面，支持了滚动操作、单双周，课程节数也能达到极限的一天 11
+                  节课而不出显示问题。相较原版的录入界面，错一个必须全部重写，它更人性化与优雅的解决了导入麻烦的问题。（我将在后续探索识别图片、Excel 表格录入等功能）</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <!-- 阶段 3：全面优化（cyan，v6.0 v6.2 v6.5） -->
+      <section class="stage-group" data-stage="stage-3" id="stage-3">
+        <div class="stage-header" data-toggle="stage-3">
+          <div class="stage-icon cyan">⚡</div>
+          <div class="stage-info">
+            <div class="stage-title">全面优化</div>
+            <div class="stage-desc">v6.0 ~ v6.5 · 3 个版本 · 精雕细琢的体验升级</div>
+          </div>
+          <div class="stage-toggle">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+        </div>
+        <div class="stage-content">
+          <div class="timeline-list">
+            <div class="timeline-line"></div>
+            <article class="tl-item" id="ver-6.0" data-version="v6.0">
+              <div class="tl-dot cyan"></div>
+              <div class="tl-card cyan">
+                <div class="ver-badge cyan"><span class="dot"></span>v6.0</div>
+                <h3 class="tl-title">代码模块化重构</h3>
+                <p class="tl-desc">完成大规模代码模块化重构，5000+ 行代码拆分为独立模块；主题配色增至 20 套，支持自定义权重随机；将倒计时工具正式融入主程序，整体工程结构得到大幅改善。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-6.2" data-version="v6.2">
+              <div class="tl-dot cyan"></div>
+              <div class="tl-card cyan">
+                <div class="ver-badge cyan"><span class="dot"></span>v6.2</div>
+                <h3 class="tl-title">稳定性提升</h3>
+                <p class="tl-desc">优化了开机自启逻辑，使其更稳定可靠；修复了若干边缘场景下的程序崩溃问题，降低异常退出概率。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-6.5" data-version="v6.5">
+              <div class="tl-dot cyan"></div>
+              <div class="tl-card cyan">
+                <div class="ver-badge cyan"><span class="dot"></span>v6.5</div>
+                <h3 class="tl-title">启动与渲染性能优化</h3>
+                <p class="tl-desc">优化计算机启动时的资源加载流程，改进窗口渲染性能，同时对多个内部模块做梳理调优，整体运行更加稳定流畅。</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+      <!-- 阶段 4：里程碑（gold，v7.0 v7.2 v7.3 v7.5） -->
+      <section class="stage-group" data-stage="stage-4" id="stage-4">
+        <div class="stage-header" data-toggle="stage-4">
+          <div class="stage-icon gold">🌟</div>
+          <div class="stage-info">
+            <div class="stage-title">里程碑</div>
+            <div class="stage-desc">v7.0 ~ v7.5 · 4 个版本 · 网络能力与自动更新重大迭代</div>
+          </div>
+          <div class="stage-toggle">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+              stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </div>
+        </div>
+        <div class="stage-content">
+          <div class="timeline-list">
+            <div class="timeline-line"></div>
+            <article class="tl-item" id="ver-7.0" data-version="v7.0">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold milestone-card">
+                <div class="ver-badge gold"><span class="dot"></span>v7.0</div>
+                <h3 class="tl-title">局域网通信初版</h3>
+                <p class="tl-desc">说实话，这才是噩梦真正开始的地方。局域网通信模块可谓是整个项目第二反复无常的了（第一难受的其实是 UI 调试，布局很难调，又吃审美），整个局域网需要用两台电脑才能完成调试。而且用户行为繁多，先发后发、先点后点，这些问题一旦出错，很难描述清楚，即使有 AI 辅助，对问题描述也得人工投入很大精力。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-7.2" data-version="v7.2">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold">
+                <div class="ver-badge gold"><span class="dot"></span>v7.2</div>
+                <h3 class="tl-title">U 盘密钥与管理员控制台</h3>
+                <p class="tl-desc">其实 U 盘密钥和控制台本质上就只是为了方便调试用的，并且它可以读取本地的日志文件，方便往后直接到各班提取。而且一插 U 盘弹出窗口，拔出 U 盘自动消失，我还是觉得很帅哎。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-7.3" data-version="v7.3">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold">
+                <div class="ver-badge gold"><span class="dot"></span>v7.3</div>
+                <h3 class="tl-title">全量自动升级重构</h3>
+                <p class="tl-desc">其实这个自动升级，我没有想过把它真正做好，因为它实在是太复杂了，要考虑网络断联重来，要考虑本地是否能够自动搜索并获取资源，要考虑防火墙和杀毒软件会不会给它灭了，还要考虑会不会更新一半炸了？回不去了。所以我这一部分，即使没做好，我也没太失望，毕竟挺难的。</p>
+              </div>
+            </article>
+            <article class="tl-item full-width" id="ver-7.5" data-version="v7.5">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold milestone-card">
+                <div class="ver-badge gold"><span class="dot"></span>v7.5</div>
+                <h3 class="tl-title">远程日志、广播ACK与壁纸精简</h3>
+                <p class="tl-desc">这一部分倒算是养生了，远程日志的主体在 7.0 差不多搭建好，广播无非只是发送信息的方式不同。然后新增壁纸还是挺不错的，新增了太空风格和中国风格，我觉得emm还算好看吧？期待你们的反馈。现在代码应是突破10000+行数了，嗯，是的，真的很多了。</p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+    <!-- 右侧导航 -->
+    <aside class="side-nav" id="sideNav">
+      <div class="nav-label">版本导航</div>
+      <div class="nav-group">
+        <div class="nav-label" style="margin-top:0; color:#64748b;">🌱 早期探索</div>
+        <div class="nav-item gray" data-target="ver-0.5">
+          <div class="nav-dot gray"></div><span class="nav-ver">v0.5</span>
+        </div>
+        <div class="nav-item gray" data-target="ver-1.0">
+          <div class="nav-dot gray"></div><span class="nav-ver">v1.0</span>
+        </div>
+        <div class="nav-item gray" data-target="ver-2.0">
+          <div class="nav-dot gray"></div><span class="nav-ver">v2.0</span>
+        </div>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label" style="margin-top:0; color:#a78bfa;">🚀 功能扩展</div>
+        <div class="nav-item purple" data-target="ver-2.5">
+          <div class="nav-dot purple"></div><span class="nav-ver">v2.5</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-3.0">
+          <div class="nav-dot purple"></div><span class="nav-ver">v3.0</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-4.0">
+          <div class="nav-dot purple"></div><span class="nav-ver">v4.0</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.0">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.0</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.1">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.1</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.2">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.2</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.3">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.3</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.4">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.4</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.5">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.5</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.6">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.6</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.7">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.7</span>
+        </div>
+        <div class="nav-item purple" data-target="ver-5.8">
+          <div class="nav-dot purple"></div><span class="nav-ver">v5.8</span>
+        </div>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label" style="margin-top:0; color:#22d3ee;">⚡ 全面优化</div>
+        <div class="nav-item cyan" data-target="ver-6.0">
+          <div class="nav-dot cyan"></div><span class="nav-ver">v6.0</span>
+        </div>
+        <div class="nav-item cyan" data-target="ver-6.2">
+          <div class="nav-dot cyan"></div><span class="nav-ver">v6.2</span>
+        </div>
+        <div class="nav-item cyan" data-target="ver-6.5">
+          <div class="nav-dot cyan"></div><span class="nav-ver">v6.5</span>
+        </div>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label" style="margin-top:0; color:#fbbf24;">🌟 里程碑</div>
+        <div class="nav-item gold" data-target="ver-7.0">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.0</span>
+        </div>
+        <div class="nav-item gold" data-target="ver-7.2">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.2</span>
+        </div>
+        <div class="nav-item gold" data-target="ver-7.3">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.3</span>
+        </div>
+        <div class="nav-item gold" data-target="ver-7.5">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.5</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <!-- 页脚 -->
+  <footer class="footer">
+    Wwx 自动课表 · 开发历程时间线 · 持续迭代中 · 期待与你同行
+  </footer>
+  <script>
+    // ========== 1. Tab 筛选 ==========
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const stageGroups = document.querySelectorAll('.stage-group');
+    let currentFilter = 'all';
+    tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const filter = btn.dataset.filter;
+        currentFilter = filter;
+        // 更新 tab 状态
+        tabBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        // 显示/隐藏阶段
+        stageGroups.forEach(group => {
+          if (filter === 'all' || group.dataset.stage === filter) {
+            group.style.display = '';
+            // 展开
+            const header = group.querySelector('.stage-header');
+            const content = group.querySelector('.stage-content');
+            header.classList.remove('collapsed');
+            content.classList.remove('collapsed');
+          } else {
+            group.style.display = 'none';
+          }
+        });
+        // 重新触发可见动画
+        setTimeout(triggerReveal, 100);
+      });
+    });
+    // ========== 2. 阶段折叠/展开 ==========
+    const stageHeaders = document.querySelectorAll('.stage-header');
+    stageHeaders.forEach(header => {
+      header.addEventListener('click', () => {
+        const stageId = header.dataset.toggle;
+        const group = document.getElementById(stageId);
+        const content = group.querySelector('.stage-content');
+        header.classList.toggle('collapsed');
+        content.classList.toggle('collapsed');
+      });
+    });
+    // 初始化：设置内容高度以便过渡
+    function initStageHeights() {
+      document.querySelectorAll('.stage-content').forEach(content => {
+        content.style.maxHeight = content.scrollHeight + 'px';
+      });
+    }
+    // 折叠时设 0，展开时恢复 scrollHeight
+    const observer = new MutationObserver(() => {
+      document.querySelectorAll('.stage-content').forEach(content => {
+        if (content.classList.contains('collapsed')) {
+          content.style.maxHeight = '0px';
+        } else {
+          content.style.maxHeight = content.scrollHeight + 'px';
+        }
+      });
+    });
+    document.querySelectorAll('.stage-content').forEach(c => {
+      observer.observe(c, { attributes: true, attributeFilter: ['class'] });
+    });
+    // ========== 3. 右侧导航点击跳转 ==========
+    const navItems = document.querySelectorAll('.nav-item');
+    navItems.forEach(item => {
+      item.addEventListener('click', () => {
+        const targetId = item.dataset.target;
+        const targetEl = document.getElementById(targetId);
+        if (!targetEl) return;
+        // 确保所属阶段已展开
+        const stageGroup = targetEl.closest('.stage-group');
+        if (stageGroup) {
+          const header = stageGroup.querySelector('.stage-header');
+          const content = stageGroup.querySelector('.stage-content');
+          if (content.classList.contains('collapsed')) {
+            header.classList.remove('collapsed');
+            content.classList.remove('collapsed');
+          }
+          // 确保当前筛选包含此阶段
+          if (currentFilter !== 'all' && currentFilter !== stageGroup.dataset.stage) {
+            // 切回全部
+            tabBtns.forEach(b => {
+              b.classList.toggle('active', b.dataset.filter === 'all');
+            });
+            currentFilter = 'all';
+            stageGroups.forEach(g => { g.style.display = ''; });
+          }
+        }
+        // 滚动到目标（留出顶部 tab 栏空间）
+        setTimeout(() => {
+          const tabBarHeight = document.getElementById('tabBar').offsetHeight;
+          const rect = targetEl.getBoundingClientRect();
+          const scrollTop = window.pageYOffset + rect.top - tabBarHeight - 20;
+          window.scrollTo({ top: scrollTop, behavior: 'smooth' });
+        }, 50);
+      });
+    });
+    // ========== 4. 滚动时高亮当前版本 ==========
+    function updateActiveNav() {
+      const items = document.querySelectorAll('.tl-item');
+      const tabBarHeight = document.getElementById('tabBar').offsetHeight;
+      const scrollCenter = window.scrollY + window.innerHeight * 0.3 + tabBarHeight;
+      let currentId = null;
+      items.forEach(item => {
+        const top = item.offsetTop;
+        if (top <= scrollCenter) {
+          currentId = item.id;
+        }
+      });
+      navItems.forEach(nav => {
+        nav.classList.toggle('active', nav.dataset.target === currentId);
+      });
+    }
+    // ========== 5. 滚动渐入动画 ==========
+    function triggerReveal() {
+      const items = document.querySelectorAll('.tl-item:not(.visible)');
+      const windowHeight = window.innerHeight;
+      items.forEach(item => {
+        const rect = item.getBoundingClientRect();
+        if (rect.top < windowHeight - 80) {
+          item.classList.add('visible');
+        }
+      });
+    }
+    // ========== 6. 统一的 scroll 事件处理 ==========
+    let ticking = false;
+    window.addEventListener('scroll', () => {
+      if (!ticking) {
+        requestAnimationFrame(() => {
+            updateActiveNav();
+            triggerReveal();
+            ticking = false;
+        });
+        ticking = true;
+      }
+    });
+    // ========== 7. 初始化 ==========
+    window.addEventListener('load', () => {
+      initStageHeights();
+      triggerReveal();
+      updateActiveNav();
+    });
+    // 窗口大小变化时重新计算高度
+    let resizeTimer;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(initStageHeights, 200);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,392 @@
+"""
+core/config_manager.py - 配置管理核心模块
+负责统一读写 config.json，单例模式。
+新增：主题偏好管理（含字体粗细）、显示星期覆盖、壁纸配置、应用版本管理
+增加日志记录
+"""
+import os
+import json
+from datetime import datetime
+from typing import Dict, Any, Optional
+from utils.file_utils import FileUtils
+from utils.logger import get_logger
+
+
+class ConfigManager:
+    """配置管理器（单例）"""
+    _instance = None
+    _config: Dict[str, Any] = {}
+    _config_path: str = ""
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __init__(self):
+        if hasattr(self, '_initialized') and self._initialized:
+            return
+        self._initialized = True
+        self.logger = get_logger(__name__)
+
+        file_utils = FileUtils()
+        self._config_path = file_utils.get_config_path()
+        self._load_or_create_config()
+
+    def _load_or_create_config(self):
+        if os.path.exists(self._config_path):
+            try:
+                with open(self._config_path, 'r', encoding='utf-8') as f:
+                    self._config = json.load(f)
+                # 确保必要字段存在
+                if "version" not in self._config:
+                    self._config["version"] = 1
+                if "power_schedule" not in self._config:
+                    self._config["power_schedule"] = {"enabled": False, "wake_method": 0, "segments": []}
+                if "window_mode" not in self._config:
+                    self._config["window_mode"] = "vertical"
+                if "theme_preferences" not in self._config:
+                    self._config["theme_preferences"] = {"font_weight": "medium"}
+                if "font_weight" not in self._config["theme_preferences"]:
+                    self._config["theme_preferences"]["font_weight"] = "medium"
+                if "display_week_override" not in self._config:
+                    self._config["display_week_override"] = 0
+                if "display_week_override_date" not in self._config:
+                    self._config["display_week_override_date"] = ""
+                if "wallpaper" not in self._config:
+                    self._config["wallpaper"] = {
+                        "mode": "random",
+                        "current_style": "",
+                        "last_date": "",
+                        "used_indices": [],
+                        "text_only": False
+                    }
+                # 【新增】应用版本号
+                if "app_version" not in self._config:
+                    self._config["app_version"] = "0.0.0"
+
+                self.logger.info(f"配置文件加载成功：{self._config_path}")
+                return
+            except (json.JSONDecodeError, Exception) as e:
+                self.logger.error(f"配置文件损坏，将重新创建: {e}", exc_info=True)
+
+        self._config = self._get_default_config()
+        self._migrate_old_data()
+        self._save_config()
+        self.logger.info("创建新的默认配置文件")
+
+    def _get_default_config(self) -> Dict[str, Any]:
+        return {
+            "version": 1,
+            "window_mode": "vertical",
+            "display_week_override": 0,
+            "display_week_override_date": "",
+            "window_geometry": {"width": 0, "height": 0, "x": 0, "y": 0, "word_size": 45},
+            "screensaver_config": {
+                "enabled": True,
+                "idle_timeout_seconds": 300,
+                "display_mode": "fullscreen",
+                "show_gaokao_zhongkao": True,
+                "show_custom_countdowns": True,
+                "zhongkao_date": "2028-06-15",
+                "gaokao_date": "2028-06-07"
+            },
+            "last_schedule": "",
+            "power_schedule": {"enabled": False, "wake_method": 0, "segments": []},
+            "theme_preferences": {"font_weight": "medium"},
+            "wallpaper": {
+                "mode": "random",
+                "current_style": "",
+                "last_date": "",
+                "used_indices": [],
+                "text_only": False
+            },
+            "wallpaper_enabled": True,
+            "original_wallpaper": "",
+            "class_name": "",
+            "manual_admin": {
+                "is_set": False,
+                "admin_id": "",
+                "admin_ip": "",
+                "set_time": "",
+                "config_version": 0
+            },
+            # 【新增】应用版本号
+            "app_version": "0.0.0"
+        }
+
+    def _migrate_old_data(self):
+        file_utils = FileUtils()
+        data_dir = file_utils.get_data_path()
+
+        old_window_path = os.path.join(data_dir, "data_for_auto", "data.json")
+        if os.path.exists(old_window_path):
+            try:
+                with open(old_window_path, 'r', encoding='utf-8') as f:
+                    old_data = json.load(f)
+                if isinstance(old_data, list) and len(old_data) >= 5:
+                    self._config["window_geometry"] = {
+                        "width": old_data[0],
+                        "height": old_data[1],
+                        "x": old_data[2],
+                        "y": old_data[3],
+                        "word_size": old_data[4]
+                    }
+                    self.logger.info("已迁移旧窗口配置到 config.json")
+            except Exception as e:
+                self.logger.error(f"迁移窗口配置失败: {e}", exc_info=True)
+
+        old_last_path = file_utils.get_last_schedule_path()
+        if os.path.exists(old_last_path):
+            try:
+                with open(old_last_path, 'r', encoding='utf-8') as f:
+                    old_data = json.load(f)
+                if isinstance(old_data, dict) and "last_schedule_path" in old_data:
+                    self._config["last_schedule"] = old_data["last_schedule_path"]
+                    self.logger.info("已迁移最后课表路径到 config.json")
+            except Exception as e:
+                self.logger.error(f"迁移 last_schedule_path 失败: {e}", exc_info=True)
+
+    def get_config(self) -> Dict[str, Any]:
+        return self._config.copy()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        keys = key.split('.')
+        value = self._config
+        for k in keys:
+            if isinstance(value, dict) and k in value:
+                value = value[k]
+            else:
+                return default
+        return value
+
+    def update(self, updates: Dict[str, Any]) -> bool:
+        try:
+            def deep_update(d, u):
+                for k, v in u.items():
+                    if isinstance(v, dict) and k in d and isinstance(d[k], dict):
+                        deep_update(d[k], v)
+                    else:
+                        d[k] = v
+            deep_update(self._config, updates)
+            self._config["version"] = 1
+            self._save_config()
+            return True
+        except Exception as e:
+            self.logger.error(f"更新配置失败: {e}", exc_info=True)
+            return False
+
+    def _save_config(self):
+        try:
+            os.makedirs(os.path.dirname(self._config_path), exist_ok=True)
+            with open(self._config_path, 'w', encoding='utf-8') as f:
+                json.dump(self._config, f, ensure_ascii=False, indent=4)
+        except Exception as e:
+            self.logger.error(f"保存配置文件失败: {e}", exc_info=True)
+
+    # ================= 主题偏好 =================
+    def get_theme_preferences(self) -> Dict[str, Any]:
+        return self.get("theme_preferences", {"font_weight": "medium"})
+
+    def set_theme_preferences(self, prefs: Dict[str, Any]) -> bool:
+        return self.update({"theme_preferences": prefs})
+
+    # ================= 字体粗细快捷方法 =================
+    def get_font_weight(self) -> str:
+        prefs = self.get_theme_preferences()
+        return prefs.get("font_weight", "medium")
+
+    def set_font_weight(self, weight: str) -> bool:
+        if weight not in ("light", "medium", "bold"):
+            return False
+        prefs = self.get_theme_preferences()
+        prefs["font_weight"] = weight
+        return self.set_theme_preferences(prefs)
+
+    # ================= 显示星期覆盖 =================
+    def get_display_week_override(self) -> tuple:
+        week = self.get("display_week_override", 0)
+        date_str = self.get("display_week_override_date", "")
+        if week == 0:
+            return 0, False
+        if not date_str:
+            return week, False
+        try:
+            saved_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+            today = datetime.now().date()
+            if saved_date == today:
+                return week, True
+            else:
+                self.clear_display_week_override()
+                return 0, False
+        except ValueError:
+            self.clear_display_week_override()
+            return 0, False
+
+    def set_display_week_override(self, week: int) -> bool:
+        if week < 0 or week > 7:
+            return False
+        if week == 0:
+            return self.clear_display_week_override()
+        today = datetime.now().strftime("%Y-%m-%d")
+        return self.update({
+            "display_week_override": week,
+            "display_week_override_date": today
+        })
+
+    def clear_display_week_override(self) -> bool:
+        return self.update({
+            "display_week_override": 0,
+            "display_week_override_date": ""
+        })
+
+    # ================= 壁纸配置 =================
+    def get_wallpaper_config(self) -> Dict[str, Any]:
+        config = self.get("wallpaper", {})
+        if "mode" not in config:
+            config["mode"] = "random"
+        if "current_style" not in config:
+            config["current_style"] = ""
+        if "last_date" not in config:
+            config["last_date"] = ""
+        if "used_indices" not in config:
+            config["used_indices"] = []
+        if "text_only" not in config:
+            config["text_only"] = False
+        return config
+
+    def set_wallpaper_mode(self, mode: str) -> bool:
+        current_config = self.get_wallpaper_config()
+        current_config["mode"] = mode
+        if mode != "random":
+            current_config["current_style"] = mode
+            current_config["last_date"] = ""
+            current_config["used_indices"] = []
+        return self.update({"wallpaper": current_config})
+
+    def update_wallpaper_state(self, style: str, used_indices: list, last_date: str) -> bool:
+        current_config = self.get_wallpaper_config()
+        current_config["current_style"] = style
+        current_config["used_indices"] = used_indices
+        current_config["last_date"] = last_date
+        return self.update({"wallpaper": current_config})
+
+    # ================= 壁纸开关 =================
+    def is_wallpaper_enabled(self) -> bool:
+        return self.get("wallpaper_enabled", True)
+
+    def set_wallpaper_enabled(self, enabled: bool) -> bool:
+        return self.update({"wallpaper_enabled": enabled})
+
+    # ================= 原始壁纸 =================
+    def get_original_wallpaper(self) -> str:
+        return self.get("original_wallpaper", "")
+
+    def set_original_wallpaper(self, path: str) -> bool:
+        return self.update({"original_wallpaper": path})
+
+    # ================= 班级名称 =================
+    def get_class_name(self) -> str:
+        return self.get("class_name", "")
+
+    def set_class_name(self, name: str) -> bool:
+        return self.update({"class_name": name})
+
+    # ================= 壁纸文字渲染模式 =================
+    def is_wallpaper_text_only(self) -> bool:
+        config = self.get_wallpaper_config()
+        return config.get("text_only", False)
+
+    def set_wallpaper_text_only(self, enabled: bool) -> bool:
+        config = self.get_wallpaper_config()
+        config["text_only"] = enabled
+        return self.update({"wallpaper": config})
+
+    # ================= 原有快捷方法 =================
+    def get_window_geometry(self):
+        return self.get("window_geometry", {})
+
+    def set_window_geometry(self, width, height, x, y, word_size):
+        return self.update({
+            "window_geometry": {"width": width, "height": height, "x": x, "y": y, "word_size": word_size}
+        })
+
+    def get_screensaver_config(self):
+        return self.get("screensaver_config", {})
+
+    def set_screensaver_config(self, config: Dict):
+        return self.update({"screensaver_config": config})
+
+    def get_last_schedule(self):
+        return self.get("last_schedule", "")
+
+    def set_last_schedule(self, path: str):
+        return self.update({"last_schedule": path})
+
+    def get_power_schedule(self) -> Dict[str, Any]:
+        return self.get("power_schedule", {"enabled": False, "wake_method": 0, "segments": []})
+
+    def set_power_schedule(self, config: Dict[str, Any]) -> bool:
+        if "enabled" not in config:
+            config["enabled"] = False
+        if "wake_method" not in config:
+            config["wake_method"] = 0
+        if "segments" not in config:
+            config["segments"] = []
+        return self.update({"power_schedule": config})
+
+    def get_window_mode(self) -> str:
+        return self.get("window_mode", "vertical")
+
+    def set_window_mode(self, mode: str) -> bool:
+        if mode not in ("vertical", "topbar"):
+            return False
+        return self.update({"window_mode": mode})
+
+    # ================= 手动管理员配置 =================
+    def get_manual_admin(self) -> dict:
+        """获取手动设置的管理员信息"""
+        return self.get("manual_admin", {})
+
+    def set_manual_admin(self, admin_id: str, admin_ip: str) -> bool:
+        """设置手动管理员（同时 config_version += 1）"""
+        current = self.get_manual_admin()
+        new_version = current.get("config_version", 0) + 1
+        return self.update({
+            "manual_admin": {
+                "is_set": True,
+                "admin_id": admin_id,
+                "admin_ip": admin_ip,
+                "set_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "config_version": new_version
+            }
+        })
+
+    def clear_manual_admin(self) -> bool:
+        """清除手动管理员设置（同时 config_version += 1）"""
+        current = self.get_manual_admin()
+        new_version = current.get("config_version", 0) + 1
+        return self.update({
+            "manual_admin": {
+                "is_set": False,
+                "admin_id": "",
+                "admin_ip": "",
+                "set_time": "",
+                "config_version": new_version
+            }
+        })
+
+    def get_config_version(self) -> int:
+        """获取当前配置版本号"""
+        return self.get("manual_admin", {}).get("config_version", 0)
+
+    # ================= 【新增】应用版本管理 =================
+    def get_app_version(self) -> str:
+        """获取当前程序版本号"""
+        return self.get("app_version", "0.0.0")
+
+    def set_app_version(self, version: str) -> bool:
+        """设置当前程序版本号"""
+        if not version or not version.strip():
+            return False
+        return self.update({"app_version": version.strip()})

@@ -1,0 +1,454 @@
+"""
+main.py - 程序唯一入口
+【7.4 改进】aboutToQuit 超时保护，显式停止 admin_auth 和 power_scheduler；faulthandler 启用
+"""
+
+import sys
+import os
+import multiprocessing
+import faulthandler
+from PyQt5.QtWidgets import QApplication, QMessageBox, QDialog
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QFont, QFontDatabase
+
+from ui.theme_manager import ThemeManager
+from core.config_manager import ConfigManager
+from utils.file_utils import FileUtils
+from utils.logger import init_logging, get_logger, info, error
+from hardware.system_utils import check_and_set_startup, get_current_wallpaper_path
+from core.schedule_manager import ScheduleManager
+
+# 启用 faulthandler，捕获底层崩溃（但会输出到 stderr，可考虑重定向）
+faulthandler.enable()
+
+logger = get_logger(__name__)
+
+
+def load_custom_font():
+    file_utils = FileUtils()
+    font_path = file_utils.get_resource_path("myfont.ttf")
+    if not os.path.exists(font_path):
+        info("瘦金体字体文件未找到，将使用默认字体")
+        logger.debug(f"[字体] 查找路径：{font_path}")
+        return None
+    try:
+        font_id = QFontDatabase.addApplicationFont(font_path)
+        if font_id == -1:
+            info("加载瘦金体字体失败")
+            return None
+        families = QFontDatabase.applicationFontFamilies(font_id)
+        if families:
+            family = families[0]
+            info(f"瘦金体字体加载成功：{family}")
+            return family
+        return None
+    except Exception as e:
+        error(f"加载字体异常：{e}", exc_info=True)
+        return None
+
+
+def show_welcome_message():
+    msg = QMessageBox()
+    msg.setWindowTitle("欢迎使用 Wwx 自动课表")
+    msg.setText(
+        "👋 欢迎第一次使用 Wwx 自动课表！\n\n"
+        "接下来，您需要创建一个课表。\n"
+        "请按照以下步骤操作：\n\n"
+        "1️⃣ 选择年级和班级\n"
+        "2️⃣ 选择单双周判定方式（开学日期/当前周数）\n"
+        "3️⃣ 配置课程时间（早读、上午、下午）\n"
+        "4️⃣ 在下方表格中填写每天的具体课程\n"
+        "5️⃣ 点击「生成 JSON 文件」完成创建\n\n"
+        "💡 创建完成后，程序会自动重启并显示主课表窗口。"
+    )
+    msg.setIcon(QMessageBox.Information)
+    msg.setStandardButtons(QMessageBox.Ok)
+    msg.exec_()
+
+
+def show_load_failed_dialog(error_msg):
+    msg = QMessageBox()
+    msg.setWindowTitle("加载课表失败")
+    msg.setIcon(QMessageBox.Critical)
+    msg.setText(
+        "❌ 无法加载课表文件\n\n"
+        f"错误原因：{error_msg}\n\n"
+        "这可能是由于课表文件损坏、格式错误或版本不兼容导致的。\n"
+        "请选择以下操作："
+    )
+    btn_create = msg.addButton("创建新课表", QMessageBox.YesRole)
+    btn_import = msg.addButton("导入已有课表", QMessageBox.NoRole)
+    btn_exit = msg.addButton("退出程序", QMessageBox.RejectRole)
+    msg.exec_()
+
+    clicked = msg.clickedButton()
+    if clicked == btn_create:
+        return 'create'
+    elif clicked == btn_import:
+        return 'import'
+    else:
+        return 'exit'
+
+
+def start_main_window(app):
+    from ui.main_window import MainWindow
+    from ui.topbar.topbar_window import TopBarWindow
+    from network.network_manager import NetworkManager
+
+    config_mgr = ConfigManager()
+    window_mode = config_mgr.get("window_mode", "vertical")
+    file_utils = FileUtils()
+    schedule_manager = ScheduleManager()
+
+    logger.debug("[主窗口] 开始启动主窗口")
+
+    last_schedule_config_path = file_utils.get_last_schedule_path()
+    config_data = file_utils.load_json(last_schedule_config_path, default={})
+    schedule_file_path = config_data.get("last_schedule_path")
+
+    if not schedule_file_path or not os.path.exists(schedule_file_path):
+        data_dir = file_utils.get_data_path()
+        files = [f for f in os.listdir(data_dir) if f.endswith('_schedule.json')]
+        if files:
+            schedule_file_path = os.path.join(data_dir, files[0])
+            file_utils.save_json(last_schedule_config_path, {"last_schedule_path": schedule_file_path})
+            info(f"自动使用课表文件：{schedule_file_path}")
+        else:
+            error("未找到课表文件")
+            QMessageBox.critical(
+                None,
+                "错误",
+                "未找到课表文件！\n\n"
+                "请重新运行程序并创建课表。"
+            )
+            sys.exit(1)
+
+    try:
+        schedule_data = schedule_manager.load_schedule(schedule_file_path)
+        ThemeManager().randomize_theme()
+        info("已随机应用主题配色")
+
+        try:
+            network_mgr = NetworkManager()
+            network_mgr.start()
+            info("网络模块已启动")
+
+            def stop_network():
+                try:
+                    import threading
+                    def _do_stop():
+                        network_mgr.stop()
+                    t = threading.Thread(target=_do_stop)
+                    t.daemon = True
+                    t.start()
+                    t.join(timeout=5.0)
+                    if t.is_alive():
+                        logger.warning("网络模块停止超时，强制继续")
+                    else:
+                        logger.info("网络模块已停止")
+                except Exception as e:
+                    error(f"停止网络模块失败：{e}", exc_info=True)
+            app.aboutToQuit.connect(stop_network)
+
+        except Exception as e:
+            error(f"启动网络模块失败：{e}", exc_info=True)
+
+        if window_mode == "topbar":
+            main_win = TopBarWindow(schedule_data=schedule_data)
+            logger.debug("[主窗口] 启动横条模式")
+        else:
+            main_win = MainWindow(schedule_data=schedule_data)
+            logger.debug("[主窗口] 启动竖版模式")
+        main_win.show()
+        app._main_window = main_win
+        logger.info("[主窗口] 主窗口已显示")
+        return main_win
+    except Exception as e:
+        error_msg = str(e)
+        error(f"加载课表失败: {e}", exc_info=True)
+        if len(error_msg) > 100:
+            error_msg = error_msg[:100] + "..."
+        choice = show_load_failed_dialog(error_msg)
+
+        if choice == 'create':
+            from ui.schedule_creator import ScheduleCreatorWindow
+            editor = ScheduleCreatorWindow(is_used=False, parent=None, modal=False)
+            editor.show()
+        elif choice == 'import':
+            from ui.settings import ImportScheduleWindow
+            import_dialog = ImportScheduleWindow()
+            if import_dialog.exec_() == QDialog.Accepted:
+                from hardware.system_utils import restart_application
+                restart_application()
+        else:
+            sys.exit(0)
+
+
+def setup_broadcast_listener(app):
+    try:
+        from network.broadcast_server import BroadcastServer
+        from network.protocol import MessageType
+        from update.updater import Updater
+
+        bs = BroadcastServer()
+
+        if not bs._running:
+            logger.error("[广播监听] BroadcastServer 未正常运行，更新通知无法接收！")
+            QTimer.singleShot(1000, lambda: QMessageBox.warning(
+                None,
+                "更新服务警告",
+                "⚠️ 广播服务未正常运行，无法接收管理员推送的更新通知。\n\n"
+                "可能原因：\n"
+                "• 端口 12345 被其他程序占用\n"
+                "• 网络配置异常\n\n"
+                "您仍可手动检查更新（通过管理员推送）或在程序下次启动时自检更新。"
+            ))
+            return None, None
+
+        updater = Updater()
+
+        if not hasattr(app, '_broadcast_listener_connected'):
+            app._broadcast_listener_connected = False
+
+        if app._broadcast_listener_connected:
+            logger.debug("[广播监听] 已连接，跳过重复连接")
+            return bs, updater
+
+        def on_broadcast_received(msg):
+            if msg.type == MessageType.ADMIN_STATUS.value:
+                content = msg.content
+                if isinstance(content, dict) and content.get("update_version"):
+                    logger.info(f"[广播监听] 收到更新广播，版本：{content.get('update_version')}")
+                    updater.on_update_available(msg)
+
+        bs.broadcast_received.connect(on_broadcast_received)
+        app._broadcast_listener_connected = True
+        logger.info("[广播监听] 已连接广播信号，普通客户端可接收更新通知")
+        return bs, updater
+
+    except Exception as e:
+        logger.error(f"[广播监听] 设置失败：{e}", exc_info=True)
+        QTimer.singleShot(1000, lambda: QMessageBox.warning(
+            None,
+            "更新服务错误",
+            f"⚠️ 更新监听服务启动失败：{str(e)}\n\n"
+            "您仍可手动检查更新（通过管理员推送）或在程序下次启动时自检更新。"
+        ))
+        return None, None
+
+
+def main():
+    # 初始化日志（放在最前面）
+    init_logging()
+    logger.info("程序启动，版本 7.4")
+    logger.info("=" * 60)
+
+    QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
+
+    app = QApplication(sys.argv)
+    logger.debug("[主程序] QApplication 创建成功")
+
+    # 加载瘦金体字体
+    font_family = load_custom_font()
+    theme_manager = ThemeManager()
+    if font_family:
+        theme_manager.set_custom_font_family(font_family)
+        logger.info(f"加载瘦金体字体成功：{font_family}")
+    else:
+        theme_manager.set_custom_font_family("SimSun")
+        logger.warning("瘦金体字体未找到，使用默认字体 SimSun")
+
+    config_mgr = ConfigManager()
+    font_weight = config_mgr.get_font_weight()
+    theme_manager.set_font_weight(font_weight)
+    logger.info(f"字体粗细：{font_weight}")
+
+    file_utils = FileUtils()
+    schedule_manager = ScheduleManager()
+
+    # ----- 初始化网络、管理员认证、电源调度等模块 -----
+    try:
+        from network.network_manager import NetworkManager
+        from network.client_manager import ClientManager
+        from admin.admin_auth import AdminAuth
+        from core.power_scheduler import PowerScheduler
+
+        logger.debug("[主程序] 开始初始化网络模块")
+
+        class_name = config_mgr.get_class_name()
+        if class_name and class_name.strip():
+            client_mgr = ClientManager()
+            client_mgr.set_class_name(class_name)
+            logger.info(f"客户端管理器班级名已设置：{class_name}")
+        else:
+            logger.warning("[主程序] 班级名为空，客户端管理器使用默认值")
+
+        network_mgr = NetworkManager()
+        network_mgr.start()
+        logger.info("网络模块已启动")
+
+        # 管理员认证
+        admin_auth = AdminAuth()
+        logger.info("管理员认证模块已启动")
+
+        # 电源调度
+        power_scheduler = PowerScheduler()
+        power_scheduler.start()
+        logger.info("电源调度模块已启动")
+
+        # 后台日志服务
+        try:
+            from admin.log_service import LogService
+            app._log_service = LogService()
+            logger.info("后台日志服务已启动（静默模式）")
+        except Exception as e:
+            logger.error(f"启动后台日志服务失败：{e}", exc_info=True)
+
+        # 广播监听
+        bs, updater = setup_broadcast_listener(app)
+        if bs and updater:
+            app._broadcast_server = bs
+            app._updater = updater
+            logger.info("广播监听已启用")
+        else:
+            pass
+
+        # ----- aboutToQuit 综合清理（带超时保护） -----
+        def about_to_quit_cleanup():
+            logger.info("程序正在退出，开始清理资源...")
+
+            # 停止管理员认证扫描
+            try:
+                if 'admin_auth' in locals():
+                    admin_auth.stop()
+            except Exception as e:
+                logger.error(f"停止管理员认证失败：{e}", exc_info=True)
+
+            # 停止电源调度
+            try:
+                if 'power_scheduler' in locals():
+                    power_scheduler.stop()
+            except Exception as e:
+                logger.error(f"停止电源调度失败：{e}", exc_info=True)
+
+            # 停止网络（已在上面注册，但这里再次确保超时）
+            try:
+                # 使用信号量等待网络停止，但网络 stop 可能已在之前调用过，此处只做兜底
+                pass
+            except Exception as e:
+                logger.error(f"停止网络失败：{e}", exc_info=True)
+
+            logger.info("清理完成")
+        app.aboutToQuit.connect(about_to_quit_cleanup)
+
+        # 连接管理员信号（自动弹出窗口）
+        def on_admin_activated():
+            try:
+                from ui.admin_window import AdminWindow
+                if hasattr(app, '_admin_window') and app._admin_window is not None:
+                    try:
+                        if not app._admin_window.isVisible():
+                            app._admin_window = None
+                        else:
+                            app._admin_window.raise_()
+                            app._admin_window.activateWindow()
+                            return
+                    except RuntimeError:
+                        app._admin_window = None
+
+                if not hasattr(app, '_main_window_created') or not app._main_window_created:
+                    start_main_window(app)
+                    app._main_window_created = True
+
+                admin_win = AdminWindow(None)
+                admin_win.showNormal()
+                admin_win.raise_()
+                admin_win.activateWindow()
+                app._admin_window = admin_win
+
+                def on_admin_closed():
+                    app._admin_window = None
+                    try:
+                        if hasattr(app, '_main_window') and app._main_window:
+                            app._main_window.raise_()
+                            app._main_window.activateWindow()
+                            app._main_window.showNormal()
+                            logger.info("主窗口已恢复显示")
+                    except Exception as e:
+                        logger.warning(f"恢复主窗口显示失败：{e}")
+                admin_win.window_closed.connect(on_admin_closed)
+
+                logger.info("管理员窗口已自动弹出")
+            except Exception as e:
+                logger.error(f"自动弹出管理员窗口失败：{e}", exc_info=True)
+
+        def on_admin_deactivated():
+            logger.info("管理员模式已退出，管理员窗口将自动关闭")
+
+        admin_auth.admin_activated.connect(on_admin_activated)
+        admin_auth.admin_deactivated.connect(on_admin_deactivated)
+        logger.debug("[主程序] 已连接管理员认证信号")
+
+        if admin_auth.is_admin_mode:
+            logger.debug("[主程序] 启动时已是管理员模式，延迟弹出窗口")
+            QTimer.singleShot(500, on_admin_activated)
+
+        app._main_window_created = False
+
+    except Exception as e:
+        logger.error(f"初始化模块失败：{e}", exc_info=True)
+
+    # ----- 启动自检更新 -----
+    def check_update_on_startup():
+        try:
+            from update.updater import Updater
+            updater = Updater()
+            found = updater.check_for_updates_local()
+            if found:
+                logger.info("[启动自检] 发现本地更新，已启动更新流程")
+            else:
+                logger.debug("[启动自检] 无本地更新")
+        except Exception as e:
+            logger.error(f"[启动自检] 检查更新失败：{e}", exc_info=True)
+
+    class_name = config_mgr.get_class_name()
+    is_first_run = not class_name or class_name.strip() == ""
+
+    try:
+        if is_first_run:
+            logger.info("[主程序] 首次运行，启动欢迎向导")
+            orig_wallpaper = get_current_wallpaper_path()
+            if orig_wallpaper:
+                config_mgr.set_original_wallpaper(orig_wallpaper)
+                logger.info(f"保存原始壁纸：{orig_wallpaper}")
+
+            from ui.welcome_wizard import WelcomeWizard
+            wizard = WelcomeWizard()
+            wizard.wizard_finished.connect(lambda: start_main_window(app))
+            wizard.exec_()
+
+            if not wizard.result():
+                logger.info("用户取消配置向导，退出程序")
+                sys.exit(0)
+            else:
+                QTimer.singleShot(3000, check_update_on_startup)
+        else:
+            logger.debug("[主程序] 非首次运行，直接启动")
+            check_and_set_startup()
+            app._main_window_created = True
+            start_main_window(app)
+            QTimer.singleShot(3000, check_update_on_startup)
+    except Exception as e:
+        logger.error("程序运行中发生未捕获异常", exc_info=True)
+        QMessageBox.critical(None, "致命错误", f"程序发生错误：{e}\n请查看日志文件。")
+        sys.exit(1)
+
+    logger.info("程序进入事件循环")
+    sys.exit(app.exec_())
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    main()
