@@ -24,17 +24,14 @@
 
 ### 2.1 中文路径
 
-README 第 11 节明确要求全英文路径。当前工作区：
+> **2026-11-27 已解决**：工作区迁移到 `D:\WwxAutoSchedule`，路径全 ASCII，
+> 可以直接在原位构建，不再需要复制到别的目录。
 
-```
-E:\Programming\Python\vibe coding课表项目26年暑假项目\
-```
+（历史背景）README 第 11 节明确要求全英文路径。迁移前的旧路径
+`E:\Programming\Python\vibe coding课表项目26年暑假项目\` 含中文和空格，
+Nuitka 必失败，所以当时需要先 `robocopy` 到 `D:\Schedule7.5` 之类的位置。
 
-含中文和空格，**Nuitka 必失败**。所以构建前必须：
-
-```powershell
-robocopy "E:\...\Schedule7.5" "D:\Schedule7.5" /MIR /XD __pycache__ build_nuitka
-```
+现在源码位于 `D:\WwxAutoSchedule\Schedule7.5`，已经是纯 ASCII，可直接构建。
 
 `main.py` 里的相对路径（`icon.ico`、`myfont.TTF`、`about.html`、`Resource\`）都相对于脚本目录，复制后能正常工作。
 
@@ -67,8 +64,7 @@ C:\Users\Administrator\AppData\Local\Nuitka\Nuitka\Cache\scons-msvc-config\conte
 ### 3.1 Nuitka（生成 main.dist）
 
 ```powershell
-robocopy "E:\...\Schedule7.5" "D:\Schedule7.5" /MIR /XD __pycache__ build_nuitka
-cd /d D:\Schedule7.5
+cd /d "D:\WwxAutoSchedule\Schedule7.5"
 python -m nuitka --standalone --msvc=latest --windows-console-mode=disable `
   --enable-plugin=pyqt5 `
   --include-data-dir=Resource=Resource `
@@ -80,7 +76,7 @@ python -m nuitka --standalone --msvc=latest --windows-console-mode=disable `
   --windows-icon-from-ico=icon.ico main.py
 ```
 
-产物：`D:\Schedule7.5\build_nuitka\main.dist\`
+产物：`D:\WwxAutoSchedule\Schedule7.5\build_nuitka\main.dist\`
 
 **耗时**：PyQt5 standalone 通常 **10–30 分钟**（首次更久，要下载/编译依赖）。必须用后台任务跑，不能同步等。
 

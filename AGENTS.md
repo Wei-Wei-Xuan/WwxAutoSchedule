@@ -53,8 +53,11 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
 
 ## 6. 细节入口
 
+**新会话 / 换工作区后，先读 `_docs/HANDOFF.md`**（一页看懂现状、未验证项、下一步、已知坑）。
+
 | 文件 | 内容 |
 |---|---|
+| `_docs/HANDOFF.md` | **交接单**：现状、进度、未验证事项、已知坑、环境事实、迁移说明 |
 | `_docs/PROJECT_MAP.md` | 模块地图、行数、端口、数据流、文档与代码的不一致清单 |
 | `_docs/WORKFLOW.md` | 工作流细则、开场白模板、回滚方法、常见坑 |
 | `_docs/DECISIONS.md` | 已定决策，**不要重新讨论** |
@@ -64,6 +67,9 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
 | `_docs/BUILD.md` | 打包工具链现状、沙箱限制、Nuitka 与 Inno Setup 的确切命令 |
 
 ## 7. 当前状态
+
+> **工作区已迁移**：2026-11-27 从 `E:\Programming\Python\vibe coding课表项目26年暑假项目`
+> 复制到 **`D:\WwxAutoSchedule`**（全 ASCII，满足 Nuitka 要求），E 盘保留为备份。
 
 - **上次完成**（commit `784e938`）：
   1. 修复"仅当天"换课永久生效——引入 `config.json.daily_course_changes`，按日期自动失效；主窗口/横条窗口拆出「基线」与「视图」，仅当天只改视图、不写课表文件。

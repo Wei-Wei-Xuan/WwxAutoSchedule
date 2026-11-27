@@ -26,9 +26,9 @@ ArchitecturesAllowed=x64compatible
 ; the 64-bit view of the registry.
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
-LicenseFile=E:\Programming\Python\vibe coding课表项目26年暑假项目\LICENSE.txt
-InfoBeforeFile=E:\Programming\Python\vibe coding课表项目26年暑假项目\POSTINSTALL.txt
-InfoAfterFile=E:\Programming\Python\vibe coding课表项目26年暑假项目\PREINSTALL.txt
+LicenseFile=LICENSE.txt
+InfoBeforeFile=POSTINSTALL.txt
+InfoAfterFile=PREINSTALL.txt
 ; Uncomment the following line to run in non administrative install mode (install for current user only).
 ;PrivilegesRequired=lowest
 OutputDir=D:\Schedule7.5\build_nuitka
