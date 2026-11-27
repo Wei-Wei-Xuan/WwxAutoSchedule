@@ -1,15 +1,16 @@
 # 交接单（HANDOFF）
 
 > **新会话、新工作区、新机器——先读这一页。**
-> 生成时间：2026-11-27 ｜ 对应提交：`83755d1`
+> 最后更新：2026-11-27 ｜ 状态：**T4 局域网通信重写已完成（L1/L2 通过，L3 待真机）**
 
 ---
 
 ## 1. 一句话现状
 
-项目 **v7.5**（Python 3.11 + PyQt5，约 15,700 行）已建好工程规范与 git 基线；
-刚修完「仅当天换课永久生效」和「弹窗不自动关闭」两个 bug；
-**下一步是局域网通信模块的调研（T4），尚未开始读网络代码。**
+项目 **v7.5**（Python 3.11 + PyQt5，约 **17,600 行 / 54 个 py**）。
+刚完成 **T4：局域网通信模块整体重写**——TCP 自定义帧换成 HTTP，更新链路重做，
+L2 自动化测试 **39 + 3 + 3 个冒烟** 全部通过。
+**下一步是 T5（自动更新模块进一步优化：增量/断点）。**
 
 ---
 
@@ -17,54 +18,89 @@
 
 | 提交 | 内容 |
 |---|---|
-| `85311d6` | git 基线，165 文件入库，剔除 212 MB 旧 exe 与安装包 |
-| `9a865c6` | 建立 `_docs/` 三件套 |
-| `a0ddfa1` | 工作区分类归档（67 项全部识别为重命名，历史未断） |
-| `2e3ef53` | `AGENTS.md` 入口 + `_docs/WORKFLOW.md` |
-| `784e938` | 修复"仅当天"换课；换课/设置窗口空闲自动关闭 |
-| `61662d7` / `83755d1` | 文档同步与落盘 |
+| `85311d6` | git 基线，165 文件入库 |
+| `9a865c6` | `_docs/` 三件套 |
+| `a0ddfa1` | 工作区分类归档 |
+| `2e3ef53` | `AGENTS.md` 入口 + `WORKFLOW.md` |
+| `784e938` | "仅当天"换课修复；换课/设置窗口空闲自动关闭 |
+| `61662d7` / `83755d1` / `6c76b6f` | 文档同步、HANDOFF、打包结论 |
+| （本次） | **T4 网络重写**：HTTP 传输 + 持久化发件箱 + 断点续传 + 更新链路修复 |
+
+T4 细节见 **`_docs/changes/2026-11-27-局域网通信重写.md`**，
+选型见 **`_docs/design/T4-调研-局域网选型.md`**。
 
 ---
 
-## 3. 未验证事项（L3，只有用户能做）
+## 3. 网络模块现状（最重要的一页）
 
-换课修复的 5 条验收，**全部未在真机验证**：
+### 端口
+| 端口 | 协议 | 用途 |
+|---|---|---|
+| 12345/UDP | 广播 | 发现、心跳、管理员配置同步、广播 ACK、更新通知 |
+| **12346/TCP** | **HTTP** | `POST /api/message`、`GET /api/health` |
+| 12347/TCP | HTTP | `GET /files/<name>` 与 `/<name>`（兼容旧版），支持 Range 断点 |
 
-1. 点课程 → 选课 → "仅更换当天" → 界面是否立即变
-2. 关闭重开 → 当天仍是改后课程；**次日恢复原课程**
-3. 弹窗放着不动 → 15 秒后自动消失；期间点击一次 → 重新计 15 秒
-4. 设置窗口 45 秒自动关；但**打开课表编辑器后不应被关**
-5. 触摸屏点击 → 计时归零（完全依赖 Qt 触摸合成，未验证）
+### 关键文件
+```
+network/protocol.py         消息模型（实测 20 种，枚举值不可改）
+network/netinfo.py          本机 IP / 网卡广播地址（ifaddr 可选，缺失自动降级）
+network/client_manager.py   在线表（线程安全，touch_client 用消息续命）
+network/outbox.py           持久化发件箱（%APPDATA%\WwxAutoSchedule\network\outbox.json）
+network/http_server.py      ThreadingHTTPServer + Range/ETag
+network/message_server.py   HTTP 投递 + 发件箱 + 去重
+network/broadcast_server.py UDP 发现 + 管理员同步
+network/file_server.py      12347 文件服务（常驻，不再 600s 自杀）
+network/network_manager.py  装配；ensure_file_server() / get_file_url(peer_ip)
+```
 
-细节见 `_docs/changes/2026-11-27-换课与弹窗修复.md`。
+### 更新链路（已重做）
+```
+管理员上传 ZIP（.part 原子复制 + 复制后哈希校验 + meta 原子写）
+  → ensure_file_server() 自检 /api/health 通过
+  → ADMIN_STATUS 广播（含 version/sha/size/server_ip/server_ips）
+  → 客户端 5s 内收到 → 多地址探测（Range: bytes=0-0，兼容旧服务端）
+  → .part 断点续传（3 次退避）→ SHA-256 → 解压（zip-slip 防护/自动展平）
+  → 启动更新脚本（打包后走 main.exe --run-updater）
+  → 主程序 1.5s 后退出（main.py 新增）→ 脚本等父进程退出（上限 90s）
+  → 跨盘先暂存到同盘 → 原子替换 → 写 applied.json → 重启
+  → 新版本启动读 applied.json 更新 app_version
+```
 
 ---
 
-## 4. 下一步：T4 局域网通信
+## 4. 未验证事项（L3，只有用户能做）
 
-**第一步不写代码**，产出 `_docs/design/T4-调研-局域网选型.md`：
+### T4 网络 / 更新
+1. 两台真机互发现、聊天、离线消息补发。
+2. 管理员广播 → 客户端 ACK → 状态栏确认进度。
+3. 远端日志：管理员拉取客户端日志。
+4. **推送更新全流程**（上传→广播→下载→退出→替换→重启→版本号变新）。
+5. 下载中断网 → 恢复后续传（`.part` 继续增长，不从头来）。
+6. **打包后** `main.exe --run-updater` 分支（L2 用的是 python.exe）。
+7. 跨盘安装（程序在 D:、`%APPDATA%` 在 C:）的暂存+替换。
+8. 多网卡机器（有线+无线同时连）的更新下载地址选择。
 
-- 四个维度：设备发现（zeroconf/mDNS）· 消息层（socketio/ZeroMQ/asyncio）· 可靠性（序列号/去重/重连/离线队列）· 文件传输（断点续传）
-- 每个候选标注 **许可证 + 可移植性 + 能否直接搬**
-- 必须回答：现有 UDP 广播 + 自定义 TCP 协议，该**修补**还是**换芯**
-
-**两个待用户拍板的问题（上轮已问，未答）**：
-1. 是否限定纯 Python / 无原生依赖？（建议：是，Nuitka 打包时原生依赖是坑）
-2. 若某候选是 GPL —— 只抄思路不抄代码，是否接受？
-
-**参考资料**：`_docs/design/网络模块融入主程序指导方案.txt`、`_docs/design/网络模块测试说明.txt`、`archive/network-prototype/net_all2.0.py`
-**现有代码**：`network/`（protocol 115 / network_manager 188 / broadcast 389 / message 315 / file 234 / client_manager 274 行）
+### 上一轮遗留（换课/弹窗，仍未真机验收）
+1. "仅更换当天"立即生效、次日恢复。
+2. 换课弹窗 15s / 设置窗口 45s 自动关闭；打开课表编辑器不被关。
 
 ---
 
 ## 5. 已知坑（别重复踩）
 
-1. **`swap_course_dialog.py` 缺 `QFrame`/`QWidget` import** → 点"替换课程（修改数据）"必然 NameError，被 try/except 吞掉，表现为"点了没反应"。修只要 2 个词，**用户尚未批准**。
-2. **`_replace_in_list` 只替换首个同名课** → 一天两节同名课时显示变了、数据没变。用户决定不修。
-3. **`SettingsWindow` 每次点击新建实例** → 误触叠窗。用户决定不做单例。
-4. **`packaging/Setup.iss` 是写死路径**（`D:\Schedule7.5\build_nuitka`），换目录必须改。
-5. **Nuitka 必须 ASCII 路径**，且中文路径下必失败——这正是本次迁移到 D 盘的原因。
-6. **`ui/dialogs/swap_with_day_dialog.py` 是死文件**（未导出、未引用），别被它误导。
+1. **新旧版本混跑时实时聊天不通**：12346 从裸 TCP 改成 HTTP。更新通道兼容
+   （12347 + `/<zip>` 根路径），所以先让管理员推一版新客户端即可。
+2. `swap_course_dialog.py` 缺 `QFrame`/`QWidget` import（点"替换课程"静默失败）。
+3. `_replace_in_list` 只替换首个同名课（用户决定不修）。
+4. `SettingsWindow` 每次点击新建实例（用户决定不做单例）。
+5. `packaging/Setup.iss` 写死路径，换目录必须改。
+6. **Nuitka 必须 ASCII 路径**。
+7. `ui/dialogs/swap_with_day_dialog.py` 是死文件。
+8. **不要**在 `base_window` 里给所有窗口加自动关闭（D19）。
+9. `%APPDATA%\...\network\outbox.json` 是发件箱：排查"消息延迟"先看它。
+10. `update/applied.json` 是版本生效标记：**只有它出现才代表更新成功**，
+    别再在"下载完成"时就改 app_version。
+11. `ifaddr` 是**可选**依赖：没装时 `netinfo` 走 `/24` 启发式，功能不缺失但多网卡精度低。
 
 ---
 
@@ -73,39 +109,39 @@
 | 项 | 值 |
 |---|---|
 | Python | 3.11.5（`%LOCALAPPDATA%\Programs\Python\Python311\python.exe`） |
-| PyQt5 | ✅ 已装 |
-| Nuitka | ✅ 4.1.3 |
-| C 编译器 | ✅ VS Community 2022（含 VC++ 工具链） |
-| Inno Setup | ❌ **未安装**（只有 `packaging/innosetup-6.7.3.exe`） |
-| 权限 | ✅ `danger-full-access`，D 盘与 `%LOCALAPPDATA%` 均可写 |
+| PyQt5 | ✅ 5.15.11 |
+| requests / urllib3 | ✅ 2.32.3 / 2.4.0（已有依赖） |
+| **ifaddr** | ✅ 已装 0.2.0（MIT，纯 Python；可选） |
+| pyflakes | ✅ 4.1.0（静态检查用） |
+| Nuitka | ✅ 4.1.3；C 编译器 ✅ VS 2022 |
+| Inno Setup | ❌ 未安装（只有安装器） |
+| 网络 | `github.com`/codeload **不通**；`api.github.com`、`raw.githubusercontent.com`、PyPI **通** |
 | D 盘剩余 | 131.8 GB |
 
-打包完整命令见 `_docs/BUILD.md`。
+复跑 L2：
+```powershell
+cd D:\WwxAutoSchedule
+python tests\test_lan_network.py
+python tests\test_updater_script.py
+python tests\smoke_network_manager.py
+python tests\e2e_two_nodes.py
+python tests\smoke_ui_offscreen.py
+```
 
 ---
 
-## 7. 迁移说明
+## 7. 迁移说明（历史）
 
 旧路径：`E:\Programming\Python\vibe coding课表项目26年暑假项目`
-新路径：`D:\WwxAutoSchedule`
-
-迁移方式：**复制**（不是移动），E 盘保留作为备份。
-
-迁移后自检：
-```powershell
-cd D:\WwxAutoSchedule
-git status          # 应为 CLEAN
-git log --oneline   # 应有 7 个提交 + tag v7.5-baseline
-```
-两条都通过，说明复制完整。确认无误后再考虑删除 E 盘副本。
+新路径：`D:\WwxAutoSchedule`（复制迁移，E 盘保留备份）。
 
 ---
 
 ## 8. 新会话怎么开场
 
 ```
-按 AGENTS.md 开工，继续 T4
+按 AGENTS.md 开工，继续 T5
 ```
 
-我应当立刻能答出：项目是什么、主程序在哪、禁区、T4 是什么、下一步做什么。
+我应当立刻能答出：项目是什么、主程序在哪、禁区、T4 做了什么、T5 是什么。
 **答不出 = 记录失效，回来改 `AGENTS.md` 第 7 节。**

@@ -7,44 +7,44 @@
 
 ## 进行中
 
-（空 —— 本轮只做工作区与规范建设，未开始编码任务）
+（空 —— T4 已完成，等真机 L3 验收）
 
 ## 下一轮从这里开始
 
-### T4 · 局域网通信模块优化 ★优先级 1
+### T4 · 局域网通信模块优化 ✅ 代码已完成，待 L3 真机验收
 
-**阶段 1：调研（先不写代码，产出一张选型表）**
+**已完成（2026-11-27）**
 
-在 GitHub 上找 Python 局域网通信的成熟实现，按下面四个维度对比：
+- 调研与选型：`_docs/design/T4-调研-局域网选型.md`
+- 重写：`network/` 全部 + `update/updater.py` + `main.py` + 3 处调用方
+- 根因/改动/验证：`_docs/changes/2026-11-27-局域网通信重写.md`
+- L1：54 py 全量编译 + 导入 + pyflakes 通过
+- L2：`tests/` 下 5 个脚本全绿（39 单元 + 3 更新脚本 + 3 冒烟，含双进程联调）
 
-| 维度 | 现状（v7.5） | 待调研方向 |
-|---|---|---|
-| 设备发现 | 手写 UDP 广播 + 5s 心跳 | `zeroconf`（mDNS/DNS-SD）、多网卡枚举（`netifaces`）、广播风暴抑制 |
-| 消息层 | 手写 TCP 长度前缀协议（`protocol.py`，21 种消息） | `python-socketio`、ZeroMQ、WebSocket、asyncio 方案 |
-| 可靠性 | ACK + 10s 超时重发 3 次（广播） | 序列号去重、有序投递、断线重连、离线队列上限 |
-| 文件传输 | 本地 HTTP 服务（12347） | 断点续传、分块校验、限速 |
+**待用户真机验收（L3）**
 
-**产出**：`_docs/design/T4-调研-局域网选型.md`
-- 候选项目 × 许可证 × 可移植性 × 风险
-- 明确"哪些能直接搬、哪些只能抄思路"
-- **不含任何代码改动**
+1. 双机发现 / 聊天 / 离线补发 / 广播 ACK
+2. 远端日志拉取
+3. **推送更新全流程**（重点）
+4. 断网后续传
+5. 打包后更新脚本分支
+6. 跨盘安装替换
 
-**参考资料（已归档）**：
-- `_docs/design/网络模块融入主程序指导方案.txt`
-- `_docs/design/网络模块测试说明.txt`
-- `archive/network-prototype/net_all2.0.py`（3,295 行独立测试版，仅参考）
-- 现行代码：`Schedule7.5/network/`（protocol 115 / network_manager 188 / broadcast 389 / message 315 / file 234 / client_manager 274 行）
+**遗留小项（不阻塞验收）**
 
-**许可证红线**：只允许 MIT / Apache-2.0 / BSD；**禁止 GPL / AGPL**。
+- [ ] 安装包增加 Windows 防火墙入站规则（12345/UDP、12346/TCP、12347/TCP）
+- [ ] `README.md` 第 6 章网络架构描述仍是"TCP 自定义协议"，需同步为 HTTP
+- [ ] 混合版本期间聊天不可用，需在发布说明里写清楚
 
 ---
 
-### T5 · 自动更新模块优化 ★优先级 2（与 T4 同重量）
+### T5 · 自动更新模块优化 ★优先级 1（与 T4 同重量）
 
 **阶段 1：调研**
 - 候选：`python-tuf` / `tufup`（TUF 可信更新框架）、Sparkle 的 appcast 理念、`zsync`/`bsdiff`（增量）、`requests` 断点续传
 - 目标形态：全量 ZIP（保底） + 增量/断点续传（加速） + 失败回滚（已具备）
-- 现有实现：`Schedule7.5/update/updater.py`（684 行），已具备 SHA-256 校验、临时文件原子重命名、备份 2 份、蓝绿替换
+- 现有实现：`Schedule7.5/update/updater.py`（1,015 行），已具备 SHA-256 校验、
+  `.part` 断点续传、临时文件原子重命名、备份 2 份、蓝绿替换、`applied.json` 版本回读
 
 **产出**：`_docs/design/T5-调研-自动更新选型.md`
 
@@ -66,7 +66,7 @@
 - [ ] `core/file_utils.py`(29 行) 是否死代码（无 `.pyc`，疑似从未 import）
 - [ ] `ui/dialogs/swap_with_day_dialog.py`(183 行) 是否已接入（无 `.pyc`）
 - [ ] README 缺 v6.2 / v6.5；多分辨率适配是 v5.1 还是 v5.6（三处矛盾）
-- [ ] `protocol.py` 消息类型实际数量（README 称 21 种）
+- [x] `protocol.py` 消息类型实际数量 → 实测 **20 种**（旧文档称 21，T4 已更正）
 - [ ] `nuitka-crash-report.xml`(578 KB) 的崩溃原因
 - [ ] 管理员密钥硬编码（`2025010797@wwx`）是否改为可配置
 - [ ] `update/manifest_builder.py`(106 行) 已废弃，是否删除

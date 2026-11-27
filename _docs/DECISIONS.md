@@ -64,6 +64,28 @@
 | F5 | 许可证为 **MIT + 署名附加条款**（2,185 字节） | `packaging/LICENSE.txt` |
 | F6 | 工作区重构 67 项全部被 git 识别为重命名，历史未断 | `git status` 输出 |
 
+## 2026-11-27 · T4 局域网通信重写
+
+| # | 决策 | 理由 | 影响面 |
+|---|---|---|---|
+| D23 | 消息/文件传输统一改走 **HTTP/1.1**（12346 消息、12347 文件），**端口号不变** | 自建 TCP 帧在粘包、并发写、交付确认上反复出错；HTTP 的 Content-Length/状态码/Range 是现成答案，且 stdlib 多线程服务足够 | `network/` 全部 |
+| D24 | **不用 python-zeroconf**（LGPL-2.1，重授权未完成），继续 UDP 广播；网卡枚举用**可选** `ifaddr`（MIT，纯 Python），缺失自动降级 | 遵守 D13 许可红线；不引入原生依赖，Nuitka 风险不变 | `netinfo.py`、`broadcast_server.py` |
+| D25 | **不用** python-socketio / pyzmq | socketio 需 eventlet/gevent/asyncio 桥接，且寻址/离线/去重仍要自写；pyzmq 含原生库与 LGPL 组件。净收益为负 | 选型文档 |
+| D26 | 更新包下载 **保留 12347 与 `/<zip_name>` 根路径** | 旧版 7.5 客户端只会拼 `http://ip:port/zip`；不保留就无法滚动升级。**代价：新旧混跑期间实时聊天不通**（12346 协议变了），已在 HANDOFF 注明 | `http_server.py`、发布说明 |
+| D27 | 消息可靠性 = **发送方持久化发件箱 + 接收方 message_id 去重**（至少一次投递） | 比"内存队列 + 长连接"更抗重启/断网；重复由去重兜住 | `outbox.py`、`message_server.py` |
+| D28 | **app_version 只在更新脚本写 `applied.json` 后由新版本启动时更新**；下载成功不改版本号 | 旧版下载完就改版本号，更新失败也会"看起来成功"，导致永不重试 | `updater.py`、`main.py` |
+| D29 | 12347 文件服务**常驻**（取消 600s 空闲自杀）；广播更新信息前必须 `/api/health` 自检通过 | "发布 10 分钟后下载被拒绝"和"广播了 404 地址"是两个高频故障 | `file_server.py`、`network_manager.py` |
+| D30 | 更新脚本改为 `main.exe --run-updater <script>`，并**等待父进程真正退出**后再替换 | 打包后 `sys.executable` 是 main.exe；旧脚本 `sleep(2)` 时主程序还占着文件 | `main.py`、`updater.py` |
+
+## 已验证的事实（T4）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| F8 | 局域网 L2 全绿：39 单元 + 3 更新脚本 + 3 冒烟（含双进程发现→HTTP 投递） | `tests/` 五个脚本 |
+| F9 | `MessageType` 实测 **20 种**（不是 21） | `len(MessageType)` |
+| F10 | 本机双网卡（192.168.1.11 WiFi / 192.168.1.12 有线）可被 `ifaddr` 正确枚举 | `netinfo.get_interfaces()` |
+| F11 | GitHub 仅 `api.github.com` / `raw.githubusercontent.com` / PyPI 可达；`github.com` 与 codeload 不通 | 2026-11-27 实测（见选型文档第 0 节） |
+
 ---
 
 ## 模板

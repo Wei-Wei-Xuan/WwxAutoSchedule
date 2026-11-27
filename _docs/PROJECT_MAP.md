@@ -37,13 +37,13 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | 项 | 值 |
 |---|---|
 | 当前版本 | v7.5（正式发布） |
-| Schedule7.5 代码量 | **15,655 行 / 44 个 py**（不含 `__init__.py`） |
-| 全工作区 py | 27,119 行 / 54 文件（含 5.8 旧版与网络测试版） |
+| Schedule7.5 代码量 | **17,633 行 / 54 个 py**（2026-11-27 重写网络模块后实测，含 `__init__.py`） |
+| 全工作区 py | 27,119 行 / 54 文件（含 5.8 旧版与网络测试版；该行未随 T4 重算） |
 | 仓库规模 | 165 个跟踪文件，约 160 MB（212 MB 的旧 exe 存于 `archive/v5.8/` 但未入库） |
-| 基线标签 | `v7.5-baseline`（重构前完整状态），当前 HEAD 见 `git log` |
+| 基线标签 | `v7.5-baseline`（重构前）、`net-rewrite-base`（T4 网络重写前） |
 | 用户数据目录 | `%APPDATA%\WwxAutoSchedule\` |
 | 打包链 | Nuitka standalone（**必须全英文路径**）→ Inno Setup `Setup.iss` |
-| 通信端口 | UDP 12345 / TCP 12346 / HTTP 12347 |
+| 通信端口 | UDP 12345（发现）/ **HTTP 12346（消息）** / HTTP 12347（文件） |
 
 ## 3. 模块地图（行数为实测，是判断"改哪里风险大"的依据）
 
@@ -85,20 +85,27 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | `dialogs/switch_weekday_dialog.py` | 104 | 切换星期 |
 | `admin_status_bar.py` | 77 | 管理员状态栏 |
 
-### 其余
+### network/ — 局域网通信（2026-11-27 T4 重写）
+| 文件 | 行 | 职责 |
+|---|---|---|
+| `network/http_server.py` | 453 | ThreadingHTTPServer：`/api/health`、`POST /api/message`、`/files/*`、Range/ETag/416 |
+| `network/broadcast_server.py` | 515 | UDP 发现、心跳、管理员配置同步、广播 ACK、更新信息广播 |
+| `network/message_server.py` | 359 | HTTP 消息投递、持久化发件箱、去重（原 TCP 消息服务） |
+| `network/client_manager.py` | 325 | 在线客户端表（线程安全） |
+| `network/netinfo.py` | 284 | 本机 IP / 网卡掩码 / 广播地址（唯一事实来源，`ifaddr` 可选） |
+| `network/network_manager.py` | 242 | 网络统一入口、文件服务自检、统一下载 URL |
+| `network/outbox.py` | 215 | 持久化发件箱（退避重试，重启不丢） |
+| `network/protocol.py` | 157 | 消息模型（实测 20 种，枚举值不变） |
+| `network/file_server.py` | 131 | 12347 文件服务（更新包/日志，常驻） |
+
+### admin/update/其余
 | 目录/文件 | 行 | 职责 |
 |---|---|---|
-| `network/broadcast_server.py` | 389 | UDP 广播、心跳、离线宣告 |
-| `network/message_server.py` | 315 | TCP 消息、群发、离线消息 |
-| `network/client_manager.py` | 274 | 在线客户端表 |
-| `network/file_server.py` | 234 | HTTP 升级包分发 |
-| `network/network_manager.py` | 188 | 网络统一入口 |
-| `network/protocol.py` | 115 | 消息类型定义（⚠️ 称 21 种，待验证） |
 | `admin/message_store.py` | 301 | SQLite 消息持久化 |
-| `admin/log_service.py` | 240 | 远程日志后台服务 |
+| `admin/log_service.py` | 236 | 远程日志后台服务 |
 | `admin/broadcast_manager.py` | 209 | 广播 ACK 与重发 |
 | `admin/admin_auth.py` | 169 | U 盘密钥认证 |
-| `update/updater.py` | 684 | 全量 ZIP 升级、原子替换、回滚（**最危险的单点**） |
+| `update/updater.py` | 1015 | 全量 ZIP 升级、断点续传、原子替换、回滚（**最危险的单点**） |
 | `update/manifest_builder.py` | 106 | ❌ 已废弃但仍存在 |
 | `hardware/system_utils.py` | 355 | Win32 封装：壁纸、自启、空闲检测、重启 |
 | `utils/file_utils.py` | 146 | 资源路径、JSON 安全读写 |
@@ -127,7 +134,7 @@ Schedule7.5/Resource/wallpaper_styles/
 | 3 | 版本序列 | README 版本表无 v6.2 / v6.5 | about.html 与 PPTX 均列出这两版 | ⚠️ README 缺漏 |
 | 4 | 多分辨率适配 | README / about：v5.1；PPTX：v5.6 | 待查 | ⚠️ 三处矛盾 |
 | 5 | 新增文件 | README 未提 `core/file_utils.py`、`ui/dialogs/swap_with_day_dialog.py` | 磁盘存在 | ⚠️ 疑似死代码/未接入 |
-| 6 | 消息类型数 | 21 种 | 待读 `protocol.py` | ⚠️ |
+| 6 | 消息类型数 | 20 种 | `len(MessageType)` 实测（T4） | ✅ 已确认，旧文档"21"有误 |
 | 7 | 代码量 | "10000+ 行" | 实测 15,655 行 | ✅ 实际更多 |
 
 ## 6. 风险提示
@@ -144,7 +151,7 @@ Schedule7.5/Resource/wallpaper_styles/
 启动 → config.py 常量 → config_manager 读 config.json
      → 首次运行? welcome_wizard → schedule_creator → 重启
      → 否则 schedule_manager 加载课表 → main_window 或 topbar_window
-     → network_manager 启动 UDP/TCP/HTTP
+     → network_manager 启动 UDP 发现 + HTTP 消息(12346) + 按需 HTTP 文件(12347)
      → power_scheduler 线程待命
-     → 收到 ADMIN_STATUS(update_version) → updater 下载/校验/替换/重启
+     → 收到 ADMIN_STATUS(update_version) → updater 探测/断点下载/校验/等父进程退出/替换/重启
 ```

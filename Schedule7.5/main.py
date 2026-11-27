@@ -24,6 +24,32 @@ faulthandler.enable()
 logger = get_logger(__name__)
 
 
+def maybe_run_updater_script():
+    """
+    打包后 sys.executable 是 main.exe 而不是 python.exe，
+    旧版 `Popen([sys.executable, script])` 实际会再启动一个课表进程，更新脚本从未执行。
+    新版由 updater 以 `main.exe --run-updater <script>` 调用，这里在执行任何网络/UI
+    初始化之前直接把脚本跑起来（脚本只用标准库）。
+    """
+    argv = sys.argv
+    if "--run-updater" not in argv:
+        return
+    idx = argv.index("--run-updater")
+    if idx + 1 >= len(argv):
+        return
+    script = argv[idx + 1]
+    try:
+        import runpy
+        runpy.run_path(script, run_name="__main__")
+    except Exception as e:
+        try:
+            with open(os.path.join(os.path.dirname(script), "updater.log"), "a", encoding="utf-8") as f:
+                f.write(f"[入口] 运行更新脚本失败：{e}\n")
+        except Exception:
+            pass
+    sys.exit(0)
+
+
 def load_custom_font():
     file_utils = FileUtils()
     font_path = file_utils.get_resource_path("myfont.ttf")
@@ -227,11 +253,14 @@ def setup_broadcast_listener(app):
         return bs, updater
 
     except Exception as e:
+        err_text = str(e)
         logger.error(f"[广播监听] 设置失败：{e}", exc_info=True)
+        # 注意：Python 3 在 except 结束后会删除 e，lambda 延迟执行时引用 e 会 NameError，
+        # 所以先落成普通变量。
         QTimer.singleShot(1000, lambda: QMessageBox.warning(
             None,
             "更新服务错误",
-            f"⚠️ 更新监听服务启动失败：{str(e)}\n\n"
+            f"⚠️ 更新监听服务启动失败：{err_text}\n\n"
             "您仍可手动检查更新（通过管理员推送）或在程序下次启动时自检更新。"
         ))
         return None, None
@@ -242,6 +271,16 @@ def main():
     init_logging()
     logger.info("程序启动，版本 7.4")
     logger.info("=" * 60)
+
+    # 上次更新是否真的生效：由更新脚本写 applied.json，新版本启动时读回。
+    # 旧版在"下载完成"时就改版本号，更新失败也会显示新版本 → 永远不会重试。
+    try:
+        from update.updater import Updater
+        applied = Updater().apply_pending_version()
+        if applied:
+            logger.info(f"[更新] 版本已更新为 {applied}")
+    except Exception as e:
+        logger.warning(f"[更新] 读取已应用版本失败：{e}")
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
@@ -311,6 +350,21 @@ def main():
         if bs and updater:
             app._broadcast_server = bs
             app._updater = updater
+
+            # 关键修复：静默更新（反馈窗口没开）时也必须退出，否则更新脚本
+            # 拿不到文件锁，替换必然失败。
+            def on_update_finished(success, message):
+                if success:
+                    logger.info(f"[更新] {message}，1.5 秒后退出以便替换文件")
+                    QTimer.singleShot(1500, app.quit)
+                else:
+                    logger.warning(f"[更新] 失败：{message}")
+
+            try:
+                updater.update_complete.connect(on_update_finished)
+            except Exception as e:
+                logger.warning(f"[更新] 连接完成信号失败：{e}")
+
             logger.info("广播监听已启用")
         else:
             pass
@@ -451,4 +505,5 @@ def main():
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    maybe_run_updater_script()
     main()

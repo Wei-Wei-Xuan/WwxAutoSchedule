@@ -438,14 +438,12 @@ class FeedbackWindow(QDialog, BaseWindow):
                 f.write(log_content)
             logger.info(f"[远程日志] 临时日志文件已创建：{temp_path}")
 
-            if not self.network_mgr.is_file_server_running():
-                self.network_mgr.start_file_server()
-                time.sleep(0.3)
-                logger.info("[远程日志] 已启动文件服务器")
+            if not self.network_mgr.ensure_file_server():
+                logger.error("[远程日志] 文件服务不可用，客户端可能无法下载日志")
 
-            local_ip = self._get_local_ip()
-            base_url = f"http://{local_ip}:12347/"
-            download_url = base_url + temp_filename
+            sender_info = self.client_mgr.get_client(msg.sender_id)
+            download_url = self.network_mgr.get_file_url(
+                temp_filename, sender_info.ip if sender_info else "")
 
             response_content = {
                 "request_id": request_id,

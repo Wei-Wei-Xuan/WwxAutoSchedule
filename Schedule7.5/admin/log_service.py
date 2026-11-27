@@ -9,8 +9,6 @@ admin/log_service.py - 后台日志服务（无 UI 依赖）
 
 import os
 import socket
-import time
-from datetime import datetime
 from typing import Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal, QTimer
@@ -143,15 +141,13 @@ class LogService(QObject):
             self._send_error_response(msg, request_id, f"创建临时文件失败：{e}")
             return
 
-        # 3. 确保文件服务器已启动
-        if not self.network_mgr.is_file_server_running():
-            self.network_mgr.start_file_server()
-            time.sleep(0.3)
-            logger.info("[日志服务] 已启动文件服务器")
+        # 3. 确保文件服务器可用（会做一次真实 HTTP 自检）
+        if not self.network_mgr.ensure_file_server():
+            logger.error("[日志服务] 文件服务不可用，无法提供日志下载")
 
-        # 4. 获取 IP
-        local_ip = self._get_local_ip()
-        download_url = f"http://{local_ip}:12347/{temp_filename}"
+        # 4. 统一下载地址（多网卡时由 netinfo 选对客户端可达的 IP）
+        peer = self.network_mgr.client_mgr.get_client(msg.sender_id)
+        download_url = self.network_mgr.get_file_url(temp_filename, peer.ip if peer else "")
 
         # 5. 发送响应
         response_content = {

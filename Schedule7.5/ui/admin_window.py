@@ -781,8 +781,21 @@ class AdminWindow(QDialog, BaseWindow):
 
         try:
             import shutil
-            shutil.copy2(zip_path, target_zip)
-            logger.info(f"已复制更新包到：{target_zip}")
+            # 原子复制：先写 .part，校验大小/哈希后再 replace，
+            # 避免"ZIP 还没复制完，广播已经让客户端来下载"（旧版的经典半包问题）
+            tmp_zip = target_zip + ".part"
+            if os.path.exists(tmp_zip):
+                os.remove(tmp_zip)
+            shutil.copy2(zip_path, tmp_zip)
+            copied_size = os.path.getsize(tmp_zip)
+            if copied_size != file_size:
+                os.remove(tmp_zip)
+                raise IOError(f"复制后大小不一致：{copied_size} != {file_size}")
+            if self._sha256_file(tmp_zip) != hash_hex:
+                os.remove(tmp_zip)
+                raise IOError("复制后哈希不一致（可能被安全软件改写）")
+            os.replace(tmp_zip, target_zip)
+            logger.info(f"已复制更新包到：{target_zip}（{copied_size} 字节，哈希校验通过）")
         except Exception as e:
             logger.error(f"复制文件失败：{e}", exc_info=True)
             QMessageBox.critical(self, "错误", f"复制文件失败：{e}")
@@ -798,25 +811,31 @@ class AdminWindow(QDialog, BaseWindow):
         }
         meta_path = os.path.join(update_dir, "meta.json")
         try:
-            with open(meta_path, 'w', encoding='utf-8') as f:
+            # meta.json 最后写，且原子替换：它出现就代表"包已就绪"
+            meta_tmp = meta_path + ".tmp"
+            with open(meta_tmp, 'w', encoding='utf-8') as f:
                 json.dump(meta, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(meta_tmp, meta_path)
             logger.info(f"元数据已保存：{meta_path}")
         except Exception as e:
             logger.error(f"保存元数据失败：{e}", exc_info=True)
             QMessageBox.critical(self, "错误", f"保存元数据失败：{e}")
             return
 
-        # 7. 更新本地配置版本号
-        self.config_mgr.set_app_version(version)
+        # 7. 启动文件服务器并**自检**：不自检就广播，等于把客户端引到一个打不开的地址
+        if not self.network_mgr.ensure_file_server():
+            QMessageBox.warning(
+                self, "文件服务未就绪",
+                "更新包已保存，但文件服务（12347 端口）未能正常提供下载。\n\n"
+                "请检查：端口是否被占用、Windows 防火墙是否拦截。\n"
+                "修好后可再次点击「推送更新」。"
+            )
+            logger.error("[上传] 文件服务自检失败，未广播更新")
+            return
 
-        # 8. 启动文件服务器（若未启动）
-        if not self.network_mgr.is_file_server_running():
-            if not self.network_mgr.start_file_server():
-                QMessageBox.warning(self, "警告", "文件服务器启动失败，客户端可能无法下载更新包")
-            else:
-                logger.info("文件服务器已启动")
-
-        # 9. 启用推送按钮
+        # 8. 启用推送按钮
         self.btn_push_update.setEnabled(True)
 
         # 10. 反馈
@@ -826,26 +845,51 @@ class AdminWindow(QDialog, BaseWindow):
             f"新版本已上传！\n版本：{version}\n哈希：{hash_hex[:16]}...\n文件大小：{file_size/1024:.1f} KB"
         )
 
-        # 11. 强制广播一次，让客户端立即感知
+        # 11. 强制广播一次，让客户端立即感知（此时文件服务已自检通过）
         try:
-            self._broadcast_server._send_admin_status()
+            self._broadcast_server.send_admin_status_now("上传新版本")
             logger.info("已强制发送管理员状态广播（含更新信息）")
         except Exception as e:
             logger.warning(f"强制广播失败：{e}")
 
+    @staticmethod
+    def _sha256_file(path: str) -> str:
+        sha256 = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                sha256.update(chunk)
+        return sha256.hexdigest()
+
     def _push_update(self):
-        """推送更新通知 - 强制广播管理员状态（含最新版本）"""
-        # 检查 meta.json 是否存在
+        """推送更新通知 - 先确认服务端真的可下载，再广播"""
         meta_path = os.path.join(get_data_path(), "update", "meta.json")
         if not os.path.exists(meta_path):
             QMessageBox.warning(self, "提示", "未找到更新包，请先上传新版本")
             return
 
         try:
-            # 强制广播一次管理员状态
-            self._broadcast_server._send_admin_status()
-            QMessageBox.information(self, "推送成功", "已向所有在线客户端广播更新通知，客户端将在下次心跳时自动检测")
-            logger.info("管理员手动推送更新广播")
+            with open(meta_path, 'r', encoding='utf-8') as f:
+                meta = json.load(f)
+            zip_path = os.path.join(get_data_path(), "update", meta.get("zip_name", ""))
+            if not meta.get("zip_name") or not os.path.isfile(zip_path):
+                QMessageBox.warning(self, "提示", "更新包文件不存在，请重新上传新版本")
+                return
+
+            if not self.network_mgr.ensure_file_server():
+                QMessageBox.critical(
+                    self, "推送失败",
+                    "文件服务（12347 端口）不可用，客户端无法下载更新包。\n\n"
+                    "请检查端口占用与防火墙后重试。"
+                )
+                return
+
+            self._broadcast_server.send_admin_status_now("手动推送更新")
+            QMessageBox.information(
+                self, "推送成功",
+                f"已广播版本 {meta.get('version')} 的更新通知。\n"
+                "在线客户端会在 5 秒内开始下载，支持断点续传。"
+            )
+            logger.info(f"管理员手动推送更新广播：{meta.get('version')}")
         except Exception as e:
             logger.error(f"推送更新失败：{e}", exc_info=True)
             QMessageBox.critical(self, "错误", f"推送更新失败：{e}")

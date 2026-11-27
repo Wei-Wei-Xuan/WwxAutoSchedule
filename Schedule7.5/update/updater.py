@@ -1,21 +1,40 @@
 """
-update/updater.py - 自动升级核心（7.4 改进）
-- 下载改用临时文件 + 原子重命名，解决文件占用问题
-- 增加强制删除重试
-- UpdateWorker 全局异常捕获
+update/updater.py - 自动升级核心（T4 重写）
+
+旧版在局域网更新上必踩的坑（逐条对应旧代码）：
+1. `_is_updating` 只被读、从不置 True → 每 5 秒一条广播就起一个新下载线程，
+   多个线程写同一个 .tmp 文件，必然哈希不匹配 / PermissionError。
+2. 下载没有断点续传：网差一点就从头再来，200MB 的包在学校网络里几乎不可能一次过。
+3. 下载前不检查服务端是否真的在提供服务，失败后立刻置灰，等下一条广播再撞。
+4. 打包环境下 `subprocess.Popen([sys.executable, script])` 里的 sys.executable 是
+   main.exe，不是 python.exe —— 更新脚本根本不会被执行。
+5. 更新脚本只 `sleep(2)` 就开始替换文件；主程序没退出（静默更新时没人 quit）
+   → exe/dll 被占用 → 重命名失败 → 回滚 → 表现为"更新失败"。
+
+新版对应修复：
+1. `_begin_update()` 原子占位 + `.inflight` 标记 + 失败版本 120s 冷却；
+2. `.part` + `Range/If-Range` 断点续传，3 次退避重试，最终 SHA-256 强校验；
+3. 下载前用 `Range: bytes=0-0` 探测（兼容旧版文件服务），顺便拿总大小；
+4. 打包环境改用 `main.exe --run-updater <script>`（见 main.py 的入口分支）；
+5. 更新脚本用 `OpenProcess+WaitForSingleObject` **等父进程真正退出**（上限 90s），
+   并区分"原子替换成功"与"失败回滚"，失败时不再做破坏性覆盖。
+
+版本号不再"下载成功就改"：由更新脚本写 `update/applied.json`，
+新版本启动时 `apply_pending_version()` 读回，避免"更新失败但版本号已变"导致不再重试。
 """
 
-import os
-import sys
-import json
-import time
-import shutil
 import hashlib
-import zipfile
-import threading
+import json
+import os
+import shutil
+import string
 import subprocess
+import sys
+import threading
+import time
+import zipfile
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Optional
 
 from PyQt5.QtCore import QObject, pyqtSignal, QThread
 
@@ -23,6 +42,27 @@ from utils.file_utils import FileUtils
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# ---- 下载参数 ----
+CHUNK_SIZE = 256 * 1024
+CONNECT_TIMEOUT = 5
+READ_TIMEOUT = 60
+MAX_DOWNLOAD_ATTEMPTS = 3
+MIN_FREE_SPACE = 200 * 1024 * 1024
+RETRY_COOLDOWN_SECONDS = 120      # 同一版本失败后，多久内不再重试
+PARENT_WAIT_SECONDS = 90          # 更新脚本等待主程序退出的上限
+
+
+class _HashMismatch(Exception):
+    pass
+
+
+class _DownloadCancelled(Exception):
+    pass
+
+
+class _RangeNotSatisfiable(Exception):
+    pass
 
 
 def parse_version(version_str: str) -> tuple:
@@ -36,10 +76,7 @@ def parse_version(version_str: str) -> tuple:
         except ValueError:
             import re
             num_match = re.search(r'^(\d+)', p)
-            if num_match:
-                result.append(int(num_match.group(1)))
-            else:
-                result.append(0)
+            result.append(int(num_match.group(1)) if num_match else 0)
     while len(result) < 3:
         result.append(0)
     return tuple(result[:3])
@@ -53,29 +90,40 @@ def is_version_greater_or_equal(version_a: str, version_b: str) -> bool:
     return parse_version(version_a) >= parse_version(version_b)
 
 
+def _human_size(num: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if num < 1024 or unit == "GB":
+            return f"{num:.1f}{unit}"
+        num /= 1024
+    return f"{num:.1f}GB"
+
+
 class UpdateWorker(QThread):
     progress = pyqtSignal(int, int)
     status = pyqtSignal(str)
     complete = pyqtSignal(bool, str)
 
-    def __init__(self, version, zip_url, sha256, updater_instance):
+    def __init__(self, version, zip_url, sha256, updater_instance, expected_size: int = 0,
+                 alt_urls=None):
         super().__init__()
         self.version = version
         self.zip_url = zip_url
         self.sha256 = sha256
         self.updater = updater_instance
+        self.expected_size = int(expected_size or 0)
+        self.alt_urls = list(alt_urls or [])
         self._cancel = False
 
     def cancel(self):
         self._cancel = True
 
     def run(self):
-        """【7.4 改进】全局异常捕获"""
         try:
-            self.updater._do_update(self.version, self.zip_url, self.sha256, self)
+            self.updater._do_update(self.version, self.zip_url, self.sha256, self,
+                                    expected_size=self.expected_size, alt_urls=self.alt_urls)
         except Exception as e:
             logger.critical(f"更新线程崩溃：{e}", exc_info=True)
-            self.complete.emit(False, f"更新线程异常：{str(e)}")
+            self.complete.emit(False, f"更新线程异常：{e}")
 
 
 class Updater(QObject):
@@ -92,47 +140,90 @@ class Updater(QObject):
         return cls._instance
 
     def __init__(self):
-        if self._initialized:
+        if getattr(self, "_initialized", False):
             return
         super().__init__()
         self._initialized = True
 
         self._is_updating = False
-        self._cancel_update = False
         self._update_lock = threading.Lock()
-        self._worker = None
+        self._worker: Optional[UpdateWorker] = None
+        self._current_version: Optional[str] = None
+        self._last_fail_version: Optional[str] = None
+        self._last_fail_at = 0.0
 
         data_dir = FileUtils().get_data_path()
         self.UPDATE_DIR = os.path.join(data_dir, "update")
         self.DOWNLOAD_DIR = os.path.join(self.UPDATE_DIR, "download")
         self.BACKUP_DIR = os.path.join(self.UPDATE_DIR, "backup")
+        self._inflight_path = os.path.join(self.UPDATE_DIR, ".inflight")
+        self._applied_path = os.path.join(self.UPDATE_DIR, "applied.json")
 
         os.makedirs(self.DOWNLOAD_DIR, exist_ok=True)
         os.makedirs(self.BACKUP_DIR, exist_ok=True)
 
         self._config_mgr = None
-        logger.info("更新器初始化完成（7.4 改进版）")
+        logger.info("更新器初始化完成（T4：断点续传 / 并发去重 / 等父进程退出）")
 
+    # ================= 配置 =================
     def _get_config_mgr(self):
         if self._config_mgr is None:
             from core.config_manager import ConfigManager
             self._config_mgr = ConfigManager()
         return self._config_mgr
 
-    def on_update_available(self, msg):
-        if self._is_updating:
-            logger.warning("已有更新正在进行，忽略")
-            return
+    # ================= 并发占位 =================
+    def _begin_update(self, version: str) -> bool:
+        with self._update_lock:
+            if self._is_updating:
+                logger.info(f"[更新] 已有更新在进行（{self._current_version}），忽略 {version}")
+                return False
+            if (self._last_fail_version == version and
+                    time.time() - self._last_fail_at < RETRY_COOLDOWN_SECONDS):
+                logger.info(f"[更新] {version} 刚失败过，{RETRY_COOLDOWN_SECONDS}s 内不重试")
+                return False
+            self._is_updating = True
+            self._current_version = version
+        self._write_inflight(version)
+        return True
 
+    def _end_update(self, success: bool):
+        with self._update_lock:
+            version = self._current_version
+            self._is_updating = False
+            self._current_version = None
+            if not success and version:
+                self._last_fail_version = version
+                self._last_fail_at = time.time()
+        try:
+            if os.path.exists(self._inflight_path):
+                os.remove(self._inflight_path)
+        except Exception:
+            pass
+
+    def _write_inflight(self, version: str):
+        try:
+            with open(self._inflight_path, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "version": version,
+                           "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                          f, ensure_ascii=False)
+        except Exception as e:
+            logger.debug(f"[更新] 写 .inflight 失败：{e}")
+
+    def is_updating(self) -> bool:
+        return self._is_updating
+
+    # ================= 入口：收到广播 =================
+    def on_update_available(self, msg):
         content = msg.content
         if not isinstance(content, dict):
             return
 
-        version = content.get("update_version")
+        version = str(content.get("update_version") or "").strip()
         server_ip = content.get("server_ip")
         zip_name = content.get("update_zip_name")
-        sha256 = content.get("update_sha256")
-        port = content.get("server_port", 12347)
+        sha256 = str(content.get("update_sha256") or "").strip().lower()
+        port = int(content.get("server_port") or 12347)
 
         if not all([version, server_ip, zip_name, sha256]):
             self.update_status.emit("更新通知信息不完整，缺少必要字段")
@@ -141,49 +232,51 @@ class Updater(QObject):
 
         local_version = self._get_config_mgr().get_app_version()
         if is_version_greater_or_equal(local_version, version):
-            logger.info(f"本地版本 {local_version} 不低于远程版本 {version}，跳过更新")
+            logger.debug(f"本地版本 {local_version} 不低于远程版本 {version}，跳过")
             return
 
-        zip_url = f"http://{server_ip}:{port}/{zip_name}"
-        self.update_status.emit(f"发现新版本：{version}，开始更新...")
-        logger.info(f"更新服务器：{zip_url}")
+        if not self._begin_update(version):
+            return
 
-        self._worker = UpdateWorker(version, zip_url, sha256, self)
+        zip_url = content.get("update_file_url") or f"http://{server_ip}:{port}/{zip_name}"
+        alt_urls = []
+        for ip in (content.get("server_ips") or []):
+            candidate = f"http://{ip}:{port}/{zip_name}"
+            if candidate != zip_url:
+                alt_urls.append(candidate)
+        logger.info(f"[更新] 发现新版本 {version}（本地 {local_version}），源：{zip_url}")
+        self.update_status.emit(f"发现新版本 {version}，正在连接更新服务器…")
+
+        self._worker = UpdateWorker(version, zip_url, sha256, self,
+                                    expected_size=int(content.get("update_size") or 0),
+                                    alt_urls=alt_urls)
         self._worker.progress.connect(self.update_progress)
         self._worker.status.connect(self.update_status)
         self._worker.complete.connect(self._on_worker_complete)
         self._worker.start()
 
+    # ================= 入口：启动自检 =================
     def check_for_updates_local(self) -> bool:
+        """检查本机是否已有下载好的更新包（管理员自己发布后重启的场景）"""
         meta_path = os.path.join(self.UPDATE_DIR, "meta.json")
         if not os.path.exists(meta_path):
-            logger.debug("[启动自检] 未找到 meta.json")
             return False
 
         try:
-            with open(meta_path, 'r', encoding='utf-8') as f:
+            with open(meta_path, "r", encoding="utf-8") as f:
                 meta = json.load(f)
 
             version = meta.get("version")
             sha256_expected = meta.get("sha256")
             zip_name = meta.get("zip_name")
-
             if not all([version, sha256_expected, zip_name]):
-                logger.warning("[启动自检] meta.json 数据不完整，删除残留")
+                logger.warning("[启动自检] meta.json 不完整，删除残留")
                 os.remove(meta_path)
                 return False
 
             zip_path = os.path.join(self.UPDATE_DIR, zip_name)
             if not os.path.exists(zip_path):
-                logger.warning(f"[启动自检] 本地ZIP不存在：{zip_path}，删除meta.json")
-                os.remove(meta_path)
-                return False
-
-            logger.info(f"[启动自检] 验证本地ZIP哈希：{zip_name}")
-            sha256_actual = self._calculate_file_sha256(zip_path)
-            if sha256_actual != sha256_expected:
-                logger.warning("[启动自检] ZIP 哈希不匹配，删除损坏文件")
-                self._force_delete_file(zip_path)
+                logger.warning(f"[启动自检] 本地 ZIP 不存在：{zip_path}，删除 meta.json")
                 os.remove(meta_path)
                 return False
 
@@ -194,9 +287,18 @@ class Updater(QObject):
                 os.remove(meta_path)
                 return False
 
-            logger.info(f"[启动自检] 发现本地已下载更新包，版本：{version}，开始应用...")
-            self.update_status.emit(f"发现待应用更新：{version}，正在安装...")
+            logger.info(f"[启动自检] 验证本地 ZIP：{zip_name}")
+            if self._calculate_file_sha256(zip_path) != str(sha256_expected).lower():
+                logger.warning("[启动自检] ZIP 哈希不匹配，删除损坏文件")
+                self._force_delete_file(zip_path)
+                os.remove(meta_path)
+                return False
 
+            if not self._begin_update(version):
+                return False
+
+            logger.info(f"[启动自检] 发现待应用更新 {version}，开始安装")
+            self.update_status.emit(f"发现待应用更新 {version}，正在安装…")
             self._worker = UpdateWorker(version, None, sha256_expected, self)
             self._worker.progress.connect(self.update_progress)
             self._worker.status.connect(self.update_status)
@@ -215,159 +317,333 @@ class Updater(QObject):
             logger.error(f"[启动自检] 检查失败：{e}", exc_info=True)
             return False
 
+    def apply_pending_version(self) -> Optional[str]:
+        """
+        新版本首次启动时调用：读回更新脚本写的 applied.json，更新 app_version。
+        返回应用到的版本号（没有则 None）。
+        """
+        if not os.path.exists(self._applied_path):
+            return None
+        try:
+            with open(self._applied_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            version = str(data.get("version") or "").strip()
+            if version:
+                self._get_config_mgr().set_app_version(version)
+                logger.info(f"[更新] 已确认新版本生效：{version}（{data.get('ts', '')}）")
+            os.remove(self._applied_path)
+            return version or None
+        except Exception as e:
+            logger.warning(f"[更新] 读取 applied.json 失败：{e}")
+            return None
+
+    def _on_worker_complete(self, success, message):
+        self._end_update(bool(success))
+        self.update_complete.emit(success, message)
+        self._worker = None
+
     def mark_update_processed(self):
         try:
             meta_path = os.path.join(self.UPDATE_DIR, "meta.json")
             if os.path.exists(meta_path):
                 os.remove(meta_path)
-                logger.debug("[启动自检] 已删除 meta.json")
-
-            if os.path.exists(self.UPDATE_DIR):
-                for f in os.listdir(self.UPDATE_DIR):
-                    if f.startswith("update_v") and f.endswith(".zip"):
-                        self._force_delete_file(os.path.join(self.UPDATE_DIR, f))
-                        logger.debug(f"[启动自检] 已删除 {f}")
+            for name in os.listdir(self.UPDATE_DIR):
+                if name.startswith("update_v") and name.endswith(".zip"):
+                    self._force_delete_file(os.path.join(self.UPDATE_DIR, name))
         except Exception as e:
             logger.warning(f"[启动自检] 清理残留失败：{e}")
 
-    def _on_worker_complete(self, success, message):
-        self._is_updating = False
-        if success:
-            self.mark_update_processed()
-            if self._worker and self._worker.version:
-                self._get_config_mgr().set_app_version(self._worker.version)
-        self.update_complete.emit(success, message)
-        self._worker = None
+    # ================= 主流程（工作线程） =================
+    def _do_update(self, version: str, zip_url: Optional[str], sha256: str, worker,
+                   expected_size: int = 0, alt_urls=None):
+        try:
+            zip_path = os.path.join(self.UPDATE_DIR, f"update_v{version}.zip")
 
-    def _do_update(self, version: str, zip_url: str, sha256: str, worker):
-        zip_path = os.path.join(self.UPDATE_DIR, f"update_v{version}.zip")
+            if zip_url:
+                self._check_disk_space(expected_size)
 
-        if zip_url:
-            worker.status.emit(f"正在下载更新包（版本 {version}）...")
-            logger.info(f"[更新] 开始下载：{zip_url}")
-            if not self._download_full_zip(zip_url, sha256, zip_path, worker):
-                worker.complete.emit(False, "下载失败，请检查网络连接")
+                worker.status.emit("正在检查更新服务器…")
+                candidates = [zip_url] + [u for u in (alt_urls or []) if u != zip_url]
+                ready_url, total = self._pick_server(candidates)
+                if not ready_url:
+                    worker.complete.emit(False, "更新服务器暂不可达，稍后会自动重试")
+                    return
+                zip_url = ready_url
+                if total and not expected_size:
+                    expected_size = total
+                if expected_size:
+                    self._check_disk_space(expected_size)
+
+                worker.status.emit(f"正在下载更新包（{_human_size(expected_size) if expected_size else '大小未知'}）…")
+                logger.info(f"[更新] 开始下载：{zip_url} → {zip_path}")
+                if not self._download_with_resume(zip_url, sha256, zip_path, worker):
+                    worker.complete.emit(False, "下载失败，已保留断点，稍后重试")
+                    return
+                logger.info(f"[更新] 下载完成：{zip_path}")
+            else:
+                if not os.path.exists(zip_path):
+                    worker.complete.emit(False, "本地更新包不存在")
+                    return
+                logger.info(f"[更新] 使用本地 ZIP：{zip_path}")
+
+            worker.status.emit("正在解压更新包…")
+            extract_dir = os.path.join(self.DOWNLOAD_DIR, "new_version")
+            if not self._extract_zip(zip_path, extract_dir, worker):
+                worker.complete.emit(False, "解压失败，请检查磁盘空间或更新包完整性")
                 return
-            logger.info(f"[更新] 下载完成：{zip_path}")
-        else:
-            if not os.path.exists(zip_path):
-                worker.complete.emit(False, "本地更新包不存在")
-                return
-            logger.info(f"[更新] 使用本地ZIP：{zip_path}")
+            logger.info(f"[更新] 解压完成：{extract_dir}")
 
-        worker.status.emit("正在解压更新包...")
-        extract_dir = os.path.join(self.DOWNLOAD_DIR, "new_version")
-        if not self._extract_zip(zip_path, extract_dir, worker):
-            self._cleanup_zip(zip_path)
-            worker.complete.emit(False, "解压失败，请检查磁盘空间")
+            worker.status.emit("正在备份当前版本…")
+            if not self._backup_current_version():
+                logger.warning("[更新] 备份失败，继续（原子替换仍可回滚）")
+
+            worker.status.emit("正在安装更新，程序即将重启…")
+            if self.apply_update(worker, extract_dir, version):
+                worker.complete.emit(True, "更新已安装，程序即将重启")
+            else:
+                worker.complete.emit(False, "启动更新程序失败，请检查杀毒软件拦截")
+
+        except _HashMismatch as e:
+            logger.error(f"[更新] 哈希校验失败：{e}")
+            worker.complete.emit(False, "更新包校验失败（文件损坏），已清理，请重试")
+        except Exception as e:
+            logger.error(f"[更新] 流程异常：{e}", exc_info=True)
+            worker.complete.emit(False, f"更新异常：{e}")
+
+    # ---------- 磁盘 ----------
+    def _check_disk_space(self, payload_size: int):
+        if payload_size <= 0:
             return
-        logger.info(f"[更新] 解压完成：{extract_dir}")
+        try:
+            free = shutil.disk_usage(self.UPDATE_DIR).free
+        except Exception:
+            return
+        need = int(payload_size * 1.3) + MIN_FREE_SPACE
+        if free < need:
+            raise OSError(
+                f"磁盘空间不足：需要约 {_human_size(need)}，剩余 {_human_size(free)}"
+            )
 
-        worker.status.emit("正在备份当前版本...")
-        if not self._backup_current_version():
-            logger.warning("[更新] 备份失败，但继续更新（原子替换将创建临时备份）")
+    # ---------- 服务端探测 ----------
+    def _pick_server(self, urls):
+        """
+        多网卡场景：管理员可能同时有有线/无线地址，客户端逐个探测，
+        用第一个真的能下载的地址。返回 (url, total_size)，全失败返回 (None, 0)。
+        """
+        seen = set()
+        for url in urls:
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            ready, total = self._probe_server(url)
+            if ready:
+                if url != urls[0]:
+                    logger.info(f"[更新] 主地址不可达，改用备用地址：{url}")
+                return url, total
+        return None, 0
 
-        worker.status.emit("正在安装更新...")
-        if self.apply_update(worker, extract_dir):
-            worker.status.emit("更新安装完成，程序即将重启")
-            worker.complete.emit(True, "更新成功")
+    def _probe_server(self, url: str):
+        """
+        用 `Range: bytes=0-0` 探测：兼容旧版文件服务（只实现 do_GET），
+        同时验证"文件真的存在"（404 就不算就绪）。
+        返回 (ready, total_size)
+        """
+        import requests
+        last_error = None
+        for attempt in range(4):
+            try:
+                with requests.get(url, headers={"Range": "bytes=0-0"},
+                                  stream=True, timeout=(3, 8)) as resp:
+                    if resp.status_code in (200, 206):
+                        total = 0
+                        content_range = resp.headers.get("Content-Range", "")
+                        if "/" in content_range:
+                            try:
+                                total = int(content_range.rsplit("/", 1)[1])
+                            except ValueError:
+                                total = 0
+                        if not total:
+                            total = int(resp.headers.get("Content-Length", "0") or 0)
+                        logger.info(f"[更新] 服务器就绪，包大小 {total} 字节")
+                        return True, total
+                    if resp.status_code == 404:
+                        logger.error("[更新] 服务器上没有这个文件（404），等待下次广播")
+                        return False, 0
+                    last_error = f"HTTP {resp.status_code}"
+            except Exception as e:
+                last_error = str(e)
+            time.sleep(0.5 * (2 ** attempt))
+        logger.warning(f"[更新] 服务器探测失败：{last_error}")
+        return False, 0
+
+    # ---------- 下载 ----------
+    def _download_with_resume(self, url: str, expected_sha256: str, save_path: str, worker) -> bool:
+        part_path = save_path + ".part"
+        expected_sha256 = (expected_sha256 or "").lower()
+
+        for attempt in range(1, MAX_DOWNLOAD_ATTEMPTS + 1):
+            if worker._cancel:
+                logger.warning("[下载] 用户取消，清理断点")
+                self._force_delete_file(part_path)
+                return False
+            try:
+                self._download_once(url, expected_sha256, save_path, part_path, worker)
+                return True
+            except _DownloadCancelled:
+                logger.warning("[下载] 用户取消，清理断点")
+                self._force_delete_file(part_path)
+                return False
+            except _HashMismatch as e:
+                logger.error(f"[下载] 第 {attempt} 次校验失败：{e}")
+                self._force_delete_file(part_path)
+                if attempt < MAX_DOWNLOAD_ATTEMPTS:
+                    time.sleep(2.0)
+            except _RangeNotSatisfiable:
+                logger.warning("[下载] 断点越界（服务器上的文件变小了？），从头下载")
+                self._force_delete_file(part_path)
+            except Exception as e:
+                logger.error(f"[下载] 第 {attempt} 次失败：{e}")
+                if attempt < MAX_DOWNLOAD_ATTEMPTS:
+                    delay = 3.0 * attempt
+                    worker.status.emit(f"下载中断，{delay:.0f} 秒后继续（断点保留）…")
+                    time.sleep(delay)
+
+        return False
+
+    def _download_once(self, url, expected_sha256, save_path, part_path, worker):
+        import requests
+
+        offset = os.path.getsize(part_path) if os.path.exists(part_path) else 0
+
+        if offset > 0:
+            logger.info(f"[下载] 发现断点 {offset} 字节，尝试续传")
+            hasher = hashlib.sha256()
+            with open(part_path, "rb") as f:
+                for chunk in iter(lambda: f.read(CHUNK_SIZE), b""):
+                    hasher.update(chunk)
         else:
-            worker.status.emit("安装更新失败，请暂时关闭杀毒软件后重试")
-            worker.complete.emit(False, "安装更新失败")
+            hasher = hashlib.sha256()
+
+        headers = {}
+        if offset > 0:
+            headers["Range"] = f"bytes={offset}-"
+
+        with requests.get(url, headers=headers, stream=True,
+                          timeout=(CONNECT_TIMEOUT, READ_TIMEOUT)) as resp:
+            if resp.status_code == 416 and offset > 0:
+                raise _RangeNotSatisfiable()
+
+            if resp.status_code not in (200, 206):
+                raise IOError(f"HTTP {resp.status_code}")
+
+            if resp.status_code == 200 and offset > 0:
+                logger.warning("[下载] 服务器不支持 Range，丢弃断点，从头下载")
+                offset = 0
+                hasher = hashlib.sha256()
+
+            total = int(resp.headers.get("Content-Length", "0") or 0)
+            if resp.status_code == 206:
+                content_range = resp.headers.get("Content-Range", "")
+                if "/" in content_range:
+                    try:
+                        total = int(content_range.rsplit("/", 1)[1])
+                    except ValueError:
+                        pass
+                elif offset:
+                    total += offset
+            else:
+                total = total or 0
+
+            downloaded = offset
+            mode = "ab" if offset else "wb"
+            with open(part_path, mode) as f:
+                for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
+                    if worker._cancel:
+                        logger.warning("[下载] 用户取消")
+                        raise _DownloadCancelled("cancelled")
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    hasher.update(chunk)
+                    downloaded += len(chunk)
+                    if total > 0:
+                        worker.progress.emit(downloaded, total)
+                f.flush()
+                os.fsync(f.fileno())
+
+        actual = hasher.hexdigest()
+        if expected_sha256 and actual != expected_sha256:
+            raise _HashMismatch(f"期望 {expected_sha256[:16]}…，实际 {actual[:16]}…")
+
+        if os.path.exists(save_path):
+            self._force_delete_file(save_path)
+        os.replace(part_path, save_path)
+        logger.info(f"[下载] 完成并校验通过：{save_path}（{_human_size(os.path.getsize(save_path))}）")
 
     def _download_full_zip(self, url: str, expected_sha256: str, save_path: str, worker) -> bool:
-        try:
-            import requests
-            temp_path = save_path + ".tmp"
-            if os.path.exists(temp_path):
-                self._force_delete_file(temp_path)
+        """兼容旧接口名"""
+        return self._download_with_resume(url, expected_sha256, save_path, worker)
 
-            with requests.get(url, stream=True, timeout=60) as resp:
-                resp.raise_for_status()
-                total_size = int(resp.headers.get('content-length', 0))
-
-                sha256_calc = hashlib.sha256()
-                downloaded = 0
-
-                with open(temp_path, 'wb') as f:
-                    for chunk in resp.iter_content(chunk_size=8192):
-                        if worker._cancel:
-                            logger.warning("[下载] 用户取消下载")
-                            f.close()
-                            self._force_delete_file(temp_path)
-                            return False
-                        if chunk:
-                            f.write(chunk)
-                            sha256_calc.update(chunk)
-                            downloaded += len(chunk)
-                            if total_size > 0:
-                                worker.progress.emit(downloaded, total_size)
-
-                actual_sha256 = sha256_calc.hexdigest()
-                if actual_sha256 != expected_sha256:
-                    logger.error(f"[下载] 哈希不匹配：期望 {expected_sha256[:16]}...，实际 {actual_sha256[:16]}...")
-                    self._force_delete_file(temp_path)
-                    return False
-
-                # 原子重命名
-                if os.path.exists(save_path):
-                    self._force_delete_file(save_path)
-                os.rename(temp_path, save_path)
-                logger.info(f"[下载] 下载成功，大小 {downloaded} 字节，哈希匹配")
-                return True
-
-        except requests.exceptions.ConnectionError:
-            logger.error("[下载] 连接失败")
-            self._cleanup_zip(save_path)
-            return False
-        except requests.exceptions.Timeout:
-            logger.error("[下载] 下载超时")
-            self._cleanup_zip(save_path)
-            return False
-        except Exception as e:
-            logger.error(f"[下载] 异常：{e}", exc_info=True)
-            self._cleanup_zip(save_path)
-            return False
-
+    # ---------- 清理 ----------
     def _force_delete_file(self, path: str, max_retries: int = 3):
+        if not path:
+            return
         for attempt in range(max_retries):
             try:
                 if os.path.exists(path):
                     os.remove(path)
-                    logger.debug(f"[清理] 删除成功：{path}")
                 return
             except PermissionError as e:
-                logger.warning(f"[清理] 删除失败 (尝试 {attempt+1}/{max_retries})：{e}")
+                logger.warning(f"[清理] 删除失败 ({attempt + 1}/{max_retries})：{e}")
                 time.sleep(0.5 * (attempt + 1))
             except Exception as e:
                 logger.warning(f"[清理] 删除异常：{e}")
                 time.sleep(0.5)
-        logger.error(f"[清理] 删除最终失败：{path}")
+        logger.error(f"[清理] 最终删除失败：{path}")
 
+    def _cleanup_zip(self, zip_path: str):
+        self._force_delete_file(zip_path)
+
+    def _calculate_file_sha256(self, file_path: str) -> str:
+        sha256 = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            for chunk in iter(lambda: f.read(CHUNK_SIZE), b""):
+                sha256.update(chunk)
+        return sha256.hexdigest()
+
+    # ---------- 解压 ----------
     def _extract_zip(self, zip_path: str, dest_dir: str, worker) -> bool:
         try:
             if os.path.exists(dest_dir):
-                shutil.rmtree(dest_dir)
+                shutil.rmtree(dest_dir, ignore_errors=True)
             os.makedirs(dest_dir, exist_ok=True)
 
-            with zipfile.ZipFile(zip_path, 'r') as zf:
-                total_files = len(zf.namelist())
-                for idx, file_info in enumerate(zf.infolist()):
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                members = [m for m in zf.infolist() if not m.is_dir()]
+                total = len(members)
+                dest_abs = os.path.abspath(dest_dir)
+                for idx, info in enumerate(members):
                     if worker._cancel:
-                        logger.warning("[解压] 用户取消解压")
+                        logger.warning("[解压] 用户取消")
                         shutil.rmtree(dest_dir, ignore_errors=True)
                         return False
-                    zf.extract(file_info, dest_dir)
-                    if total_files > 0:
-                        worker.progress.emit(idx + 1, total_files)
+                    # 路径统一用 /，再防 zip-slip：解压后逃出目标目录的条目直接拒绝
+                    info.filename = info.filename.replace("\\", "/")
+                    target = os.path.abspath(os.path.join(dest_dir, info.filename))
+                    if not (target == dest_abs or target.lower().startswith(dest_abs.lower() + os.sep)):
+                        logger.error(f"[解压] 非法路径，拒绝：{info.filename}")
+                        shutil.rmtree(dest_dir, ignore_errors=True)
+                        return False
+                    zf.extract(info, dest_dir)
+                    if total:
+                        worker.progress.emit(idx + 1, total)
 
-            main_exe = os.path.join(dest_dir, "main.exe")
-            if not os.path.exists(main_exe):
-                logger.error(f"[解压] 解压后未找到 main.exe：{dest_dir}")
+            if not self._normalize_extract_dir(dest_dir):
+                logger.error(f"[解压] 未找到 main.exe：{dest_dir}")
                 shutil.rmtree(dest_dir, ignore_errors=True)
                 return False
 
-            logger.info(f"[解压] 解压成功，文件数：{total_files}")
+            logger.info(f"[解压] 成功，文件数 {total}，根目录 {dest_dir}")
             return True
 
         except zipfile.BadZipFile:
@@ -380,59 +656,72 @@ class Updater(QObject):
             shutil.rmtree(dest_dir, ignore_errors=True)
             return False
 
-    def _cleanup_zip(self, zip_path: str):
-        if zip_path and os.path.exists(zip_path):
-            self._force_delete_file(zip_path)
+    def _normalize_extract_dir(self, dest_dir: str) -> bool:
+        """兼容"ZIP 里多套了一层文件夹"的常见情况（更新包里恒为 main.exe）"""
+        main_name = "main.exe"
+        if os.path.isfile(os.path.join(dest_dir, main_name)):
+            return True
+        try:
+            entries = os.listdir(dest_dir)
+        except OSError:
+            return False
+        if len(entries) != 1:
+            return False
+        inner = os.path.join(dest_dir, entries[0])
+        if not (os.path.isdir(inner) and os.path.isfile(os.path.join(inner, main_name))):
+            return False
+        logger.info(f"[解压] 检测到多套一层目录 {entries[0]}，自动展平")
+        for name in os.listdir(inner):
+            os.replace(os.path.join(inner, name), os.path.join(dest_dir, name))
+        try:
+            os.rmdir(inner)
+        except OSError:
+            pass
+        return True
 
-    def _calculate_file_sha256(self, file_path: str) -> str:
-        sha256 = hashlib.sha256()
-        with open(file_path, 'rb') as f:
-            for chunk in iter(lambda: f.read(8192), b''):
-                sha256.update(chunk)
-        return sha256.hexdigest()
-
+    # ---------- 备份 ----------
     def _backup_current_version(self) -> bool:
         exe_dir = self._get_exe_dir()
         if not exe_dir:
             return False
-
         try:
-            total, used, free = shutil.disk_usage(exe_dir)
-            if free < 200 * 1024 * 1024:
-                logger.error(f"[备份] 磁盘剩余空间不足 {free/(1024*1024):.0f}MB，跳过备份")
+            free = shutil.disk_usage(exe_dir).free
+            if free < MIN_FREE_SPACE:
+                logger.error(f"[备份] 磁盘剩余空间不足 {_human_size(free)}，跳过备份")
                 return False
         except Exception:
             pass
 
         try:
-            backup_dirs = []
-            if os.path.exists(self.BACKUP_DIR):
-                backup_dirs = [d for d in os.listdir(self.BACKUP_DIR) if os.path.isdir(os.path.join(self.BACKUP_DIR, d))]
-                backup_dirs.sort(key=lambda d: os.path.getmtime(os.path.join(self.BACKUP_DIR, d)))
-                while len(backup_dirs) > 2:
-                    old = backup_dirs.pop(0)
-                    shutil.rmtree(os.path.join(self.BACKUP_DIR, old))
-                    logger.info(f"[备份] 删除旧备份：{old}")
+            backup_dirs = [d for d in os.listdir(self.BACKUP_DIR)
+                           if os.path.isdir(os.path.join(self.BACKUP_DIR, d))]
+            backup_dirs.sort(key=lambda d: os.path.getmtime(os.path.join(self.BACKUP_DIR, d)))
+            while len(backup_dirs) > 2:
+                old = backup_dirs.pop(0)
+                shutil.rmtree(os.path.join(self.BACKUP_DIR, old), ignore_errors=True)
+                logger.info(f"[备份] 删除旧备份：{old}")
         except Exception as e:
             logger.warning(f"[备份] 清理旧备份失败：{e}")
 
         try:
             new_backup = os.path.join(self.BACKUP_DIR, datetime.now().strftime("%Y%m%d_%H%M%S"))
             shutil.copytree(exe_dir, new_backup,
-                            ignore=shutil.ignore_patterns('logs', '*.log', 'messages.db', 'wallpaper_cache'))
+                            ignore=shutil.ignore_patterns("logs", "*.log", "messages.db",
+                                                          "wallpaper_cache"))
             logger.info(f"[备份] 已备份到：{new_backup}")
             return True
         except Exception as e:
             logger.error(f"[备份] 失败：{e}")
             return False
 
-    def apply_update(self, worker, new_version_dir: str) -> bool:
+    # ---------- 启动更新子进程 ----------
+    def apply_update(self, worker, new_version_dir: str, version: str = "") -> bool:
         exe_dir = self._get_exe_dir()
         if not exe_dir:
             logger.error("[应用更新] 无法获取程序目录")
             return False
 
-        if getattr(sys, 'frozen', False):
+        if getattr(sys, "frozen", False):
             main_exe = sys.executable
         else:
             main_exe = os.path.abspath(sys.argv[0])
@@ -441,244 +730,286 @@ class Updater(QObject):
         logger.info(f"[应用更新] 主程序：{main_exe}")
         logger.info(f"[应用更新] 新版本目录：{new_version_dir}")
 
-        script = self._create_updater_script(exe_dir, main_exe, new_version_dir)
+        script = self._create_updater_script(exe_dir, main_exe, new_version_dir,
+                                             version or (worker.version if worker else ""))
         if not script:
-            logger.error("[应用更新] 创建更新脚本失败")
             return False
 
+        log_file = os.path.join(self.UPDATE_DIR, "updater.log")
         try:
-            log_file = os.path.join(self.UPDATE_DIR, "updater.log")
-            with open(log_file, 'w', encoding='utf-8') as f:
-                f.write(f"=== 更新子进程启动于 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} ===\n")
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write(f"\n=== 更新子进程启动于 {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")
+            log_handle = open(log_file, "a", encoding="utf-8")
+
+            # 关键修复：打包后 sys.executable 是 main.exe，不是 python.exe。
+            # 用 `main.exe --run-updater <script>` 让同一个 exe 跑脚本（main.py 有入口分支）。
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable, "--run-updater", script]
+            else:
+                cmd = [sys.executable, script]
+
+            creationflags = 0
+            if sys.platform == "win32":
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                creationflags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
             subprocess.Popen(
-                [sys.executable, script],
-                shell=True,
-                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0,
-                stdout=open(log_file, 'a', encoding='utf-8'),
-                stderr=subprocess.STDOUT
+                cmd,
+                cwd=os.environ.get("TEMP", exe_dir),
+                stdin=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=subprocess.STDOUT,
+                creationflags=creationflags,
+                close_fds=True,
             )
-            logger.info(f"[应用更新] 子进程已启动，日志：{log_file}")
+            logger.info(f"[应用更新] 更新子进程已启动：{cmd}（日志：{log_file}）")
             return True
         except Exception as e:
-            logger.error(f"[应用更新] 启动子进程失败：{e}")
+            logger.error(f"[应用更新] 启动子进程失败：{e}", exc_info=True)
             return False
 
-    def _create_updater_script(self, target_dir: str, main_exe: str, new_version_dir: str) -> str:
-        target_dir_repr = repr(target_dir)
-        main_exe_repr = repr(main_exe)
-        new_version_dir_repr = repr(new_version_dir)
-        update_dir_repr = repr(self.UPDATE_DIR)
+    def _main_exe_name(self) -> str:
+        if getattr(sys, "frozen", False):
+            return os.path.basename(sys.executable)
+        return os.path.basename(os.path.abspath(sys.argv[0]))
 
-        script = f'''
-import os, sys, shutil, time, subprocess
-from datetime import datetime
-
-LOG_FILE = os.path.join({update_dir_repr}, "updater.log")
-
-def log(msg):
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    line = f"[{{timestamp}}] {{msg}}"
-    try:
-        with open(LOG_FILE, 'a', encoding='utf-8') as f:
-            f.write(line + "\\n")
-    except:
-        pass
-    print(line)
-
-def rename_with_retry(src, dst, max_retries=3, delay=1.0):
-    for attempt in range(max_retries):
-        try:
-            os.rename(src, dst)
-            log(f"  重命名成功: {{src}} -> {{dst}}")
-            return True
-        except Exception as e:
-            log(f"  重命名失败 (尝试 {{attempt+1}}/{{max_retries}}): {{e}}")
-            if attempt < max_retries - 1:
-                time.sleep(delay)
-    log(f"  重命名最终失败: {{src}} -> {{dst}}")
-    return False
-
-def main():
-    log("=" * 60)
-    log("更新子进程启动 (7.4 改进版)，等待父进程退出...")
-    time.sleep(2)
-
-    dst = {target_dir_repr}
-    new_dir = {new_version_dir_repr}
-    main_exe = {main_exe_repr}
-
-    old_dir = dst + "_old"
-    backup_dir = os.path.join({update_dir_repr}, "backup")
-
-    log(f"目标目录: {{dst}}")
-    log(f"新版本目录: {{new_dir}}")
-    log(f"临时备份: {{old_dir}}")
-
-    is_frozen = getattr(sys, 'frozen', False)
-    log(f"环境: {{'打包' if is_frozen else '开发'}}")
-
-    if not os.path.exists(dst):
-        log(f"错误: 目标目录不存在 {{dst}}")
-        return
-
-    if not os.path.exists(new_dir):
-        log(f"错误: 新版本目录不存在 {{new_dir}}")
-        return
-
-    main_name = os.path.basename(main_exe)
-    new_main_path = os.path.join(new_dir, main_name)
-    if not os.path.exists(new_main_path):
-        log(f"错误: 新版本目录缺少 {{main_name}}")
-        return
-
-    if is_frozen:
-        log("步骤1: 尝试原子替换 (蓝绿部署，带重试)")
-        try:
-            os.chdir(os.environ.get('TEMP', 'C:\\\\'))
-
-            if os.path.exists(old_dir):
-                shutil.rmtree(old_dir)
-                log("  清理旧临时备份")
-
-            rename_ok = False
-            for attempt in range(3):
-                log(f"  尝试原子替换 ({{attempt+1}}/3)")
-                try:
-                    if not rename_with_retry(dst, old_dir, max_retries=2, delay=0.5):
-                        raise Exception("重命名 dst -> old_dir 失败")
-                    if not rename_with_retry(new_dir, dst, max_retries=2, delay=0.5):
-                        log("  B 失败，尝试回滚...")
-                        rename_with_retry(old_dir, dst, max_retries=2, delay=0.5)
-                        raise Exception("重命名 new_dir -> dst 失败")
-                    rename_ok = True
-                    break
-                except Exception as e:
-                    log(f"  原子替换尝试 {{attempt+1}} 失败: {{e}}")
-                    if attempt < 2:
-                        time.sleep(1)
-
-            if not rename_ok:
-                raise Exception("原子替换重试 3 次均失败")
-
-            log("  原子替换成功")
-
-            if os.path.exists(old_dir):
-                shutil.rmtree(old_dir, ignore_errors=True)
-                log("  清理临时备份完成")
-
-            log("步骤2: 启动新程序")
-            if os.path.exists(main_exe):
-                subprocess.Popen([main_exe])
-            else:
-                log("错误: 新主程序不存在")
-                if os.path.exists(old_dir):
-                    log("尝试从临时备份恢复...")
-                    rename_with_retry(old_dir, dst, max_retries=3, delay=1.0)
-                    log("  已回滚")
-            log("更新完成 (原子替换)")
-            return
-
-        except Exception as e:
-            log(f"原子替换失败: {{e}}")
-            try:
-                if os.path.exists(old_dir) and not os.path.exists(dst):
-                    rename_with_retry(old_dir, dst, max_retries=3, delay=1.0)
-                    log("  回滚成功")
-            except Exception as e2:
-                log(f"  回滚失败: {{e2}}")
-
-    log("步骤3: 切换到文件覆盖模式")
-    try:
-        if not os.path.exists(backup_dir) or len(os.listdir(backup_dir)) == 0:
-            log("  创建完整备份...")
-            backup_path = os.path.join(backup_dir, datetime.now().strftime("%Y%m%d_%H%M%S"))
-            shutil.copytree(dst, backup_path, ignore=shutil.ignore_patterns('logs', '*.log', 'messages.db', 'wallpaper_cache'))
-            log(f"  备份到: {{backup_path}}")
-
-        log("  清理旧文件...")
-        for item in os.listdir(dst):
-            if item in ["logs", "wallpaper_cache", "messages.db"]:
-                continue
-            full_path = os.path.join(dst, item)
-            try:
-                if os.path.isdir(full_path):
-                    shutil.rmtree(full_path)
-                else:
-                    os.remove(full_path)
-            except Exception as e:
-                log(f"    删除失败: {{item}} ({{e}})")
-
-        log("  复制新文件...")
-        for item in os.listdir(new_dir):
-            src = os.path.join(new_dir, item)
-            out = os.path.join(dst, item)
-            try:
-                if os.path.isdir(src):
-                    shutil.copytree(src, out, dirs_exist_ok=True)
-                else:
-                    shutil.copy2(src, out)
-            except Exception as e:
-                log(f"    复制失败: {{item}} ({{e}})")
-
-        log("  覆盖完成")
-
-        shutil.rmtree(new_dir, ignore_errors=True)
-        log("  已清理临时目录")
-
-        log("步骤4: 启动程序")
-        if os.path.exists(main_exe):
-            subprocess.Popen([main_exe])
-        else:
-            log("错误: 主程序不存在")
-
-    except Exception as e:
-        log(f"覆盖模式失败: {{e}}")
-        log("提示: 如果更新失败，请暂时关闭杀毒软件后重试")
-
-        try:
-            backup_dirs = [d for d in os.listdir(backup_dir) if os.path.isdir(os.path.join(backup_dir, d))]
-            if backup_dirs:
-                backup_dirs.sort(key=lambda d: os.path.getmtime(os.path.join(backup_dir, d)), reverse=True)
-                latest_backup = os.path.join(backup_dir, backup_dirs[0])
-                log(f"尝试从备份恢复: {{latest_backup}}")
-                for item in os.listdir(latest_backup):
-                    src = os.path.join(latest_backup, item)
-                    out = os.path.join(dst, item)
-                    if os.path.isdir(src):
-                        if os.path.exists(out):
-                            shutil.rmtree(out)
-                        shutil.copytree(src, out)
-                    else:
-                        if os.path.exists(out):
-                            os.remove(out)
-                        shutil.copy2(src, out)
-                log("  恢复成功")
-        except Exception as e2:
-            log(f"  恢复失败: {{e2}}")
-
-        if os.path.exists(main_exe):
-            subprocess.Popen([main_exe])
-
-    log("更新子进程结束")
-    log("=" * 60)
-
-if __name__ == "__main__":
-    main()
-'''
-        script_dir = os.path.join(self.UPDATE_DIR)
-        os.makedirs(script_dir, exist_ok=True)
-        path = os.path.join(script_dir, "_updater.py")
-        with open(path, 'w', encoding='utf-8') as f:
+    def _create_updater_script(self, target_dir: str, main_exe: str,
+                               new_version_dir: str, version: str) -> str:
+        script = self._render_updater_script(target_dir, main_exe, new_version_dir, version)
+        path = os.path.join(self.UPDATE_DIR, "_updater.py")
+        with open(path, "w", encoding="utf-8") as f:
             f.write(script)
         logger.info(f"[更新脚本] 已生成：{path}")
         return path
 
+    def _render_updater_script(self, target_dir: str, main_exe: str, new_version_dir: str,
+                               version: str, parent_pid: Optional[int] = None,
+                               frozen: Optional[bool] = None) -> str:
+        """渲染脚本文本（单独抽出，便于 L2 测试直接执行它）"""
+        if parent_pid is None:
+            parent_pid = os.getpid()
+        if frozen is None:
+            frozen = bool(getattr(sys, "frozen", False))
+        template = string.Template(_UPDATER_SCRIPT_TEMPLATE)
+        return template.substitute(
+            update_dir=repr(self.UPDATE_DIR),
+            target_dir=repr(target_dir),
+            main_exe=repr(main_exe),
+            new_dir=repr(new_version_dir),
+            main_name=repr(os.path.basename(main_exe)),
+            version=repr(version or ""),
+            parent_pid=repr(int(parent_pid)),
+            wait_seconds=PARENT_WAIT_SECONDS,
+            frozen=repr(bool(frozen)),
+        )
+
+    # ---------- 其它 ----------
     def _get_exe_dir(self) -> str:
-        if getattr(sys, 'frozen', False):
-            return os.path.dirname(sys.executable)
+        if getattr(sys, "frozen", False):
+            return os.path.dirname(os.path.abspath(sys.executable))
         return os.path.dirname(os.path.abspath(sys.argv[0]))
 
     def cancel(self):
         if self._worker:
             self._worker.cancel()
+
+
+# ============================================================================
+# 由主程序生成、由更新子进程执行的脚本。
+# 只能用标准库；不能 import 本项目任何模块（那时旧文件可能已被移走）。
+# ============================================================================
+_UPDATER_SCRIPT_TEMPLATE = r'''
+"""自动更新执行脚本（由 update/updater.py 生成，勿手改）"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+UPDATE_DIR = $update_dir
+TARGET_DIR = $target_dir
+MAIN_EXE = $main_exe
+NEW_DIR = $new_dir
+MAIN_NAME = $main_name
+VERSION = $version
+PARENT_PID = $parent_pid
+WAIT_SECONDS = $wait_seconds
+IS_FROZEN = $frozen
+
+LOG_FILE = os.path.join(UPDATE_DIR, "updater.log")
+
+
+def log(msg):
+    line = "[%s] %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+    try:
+        print(line)
+    except Exception:
+        pass
+
+
+def wait_parent_exit(pid, timeout):
+    """等主程序真正退出，否则 exe/dll 被占用，替换必然失败"""
+    if not pid or pid <= 0:
+        return
+    if os.name == "nt":
+        import ctypes
+        SYNCHRONIZE = 0x00100000
+        try:
+            handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, int(pid))
+            if handle:
+                try:
+                    log("等待主进程 %d 退出（最多 %d 秒）..." % (pid, timeout))
+                    ctypes.windll.kernel32.WaitForSingleObject(handle, int(timeout * 1000))
+                finally:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+                time.sleep(0.5)
+                return
+        except Exception as e:
+            log("等待进程失败：%s" % e)
+    # 兜底：按时间等待
+    log("无法等待进程句柄，固定等待 3 秒")
+    time.sleep(3)
+
+
+def rename_with_retry(src, dst, max_retries=5, delay=1.0):
+    for attempt in range(max_retries):
+        try:
+            os.rename(src, dst)
+            return True
+        except Exception as e:
+            log("  重命名失败 (%d/%d)：%s -> %s：%s" % (attempt + 1, max_retries, src, dst, e))
+            if attempt < max_retries - 1:
+                time.sleep(delay)
+    return False
+
+
+def start_app():
+    try:
+        if os.path.exists(MAIN_EXE):
+            subprocess.Popen([MAIN_EXE], cwd=os.path.dirname(MAIN_EXE))
+            log("已启动新版本：%s" % MAIN_EXE)
+        else:
+            log("错误：主程序不存在 %s" % MAIN_EXE)
+    except Exception as e:
+        log("启动程序失败：%s" % e)
+
+
+def write_applied():
+    try:
+        path = os.path.join(UPDATE_DIR, "applied.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": VERSION,
+                       "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}, f, ensure_ascii=False)
+        log("已写入 applied.json（版本 %s）" % VERSION)
+    except Exception as e:
+        log("写 applied.json 失败：%s" % e)
+
+
+def stage_new_version():
+    """
+    把新版本放到"与目标同盘"的暂存目录。
+    同盘 rename 是原子的；跨盘（%APPDATA% 在 C:、程序装在 D:）rename 会失败，
+    必须先复制过去再替换，否则更新 100% 失败。
+    """
+    staging = TARGET_DIR + "_new"
+    if os.path.exists(staging):
+        shutil.rmtree(staging, ignore_errors=True)
+    try:
+        os.rename(NEW_DIR, staging)
+        log("新版本已暂存（同盘重命名，零拷贝）")
+        return staging
+    except OSError as e:
+        log("同盘重命名不可用（%s），改为复制到目标盘..." % e)
+    try:
+        shutil.copytree(NEW_DIR, staging)
+        shutil.rmtree(NEW_DIR, ignore_errors=True)
+        log("新版本已复制到目标盘：%s" % staging)
+        return staging
+    except Exception as e:
+        log("复制新版本到目标盘失败：%s" % e)
+        return None
+
+
+def atomic_replace(staging_dir):
+    old_dir = TARGET_DIR + "_old"
+    if os.path.exists(old_dir):
+        shutil.rmtree(old_dir, ignore_errors=True)
+    if not rename_with_retry(TARGET_DIR, old_dir):
+        log("严重错误：无法移走旧目录，取消更新（不做破坏性覆盖）")
+        return False
+    if not rename_with_retry(staging_dir, TARGET_DIR):
+        log("移入新版本失败，回滚...")
+        rename_with_retry(old_dir, TARGET_DIR)
+        return False
+    log("原子替换成功")
+    shutil.rmtree(old_dir, ignore_errors=True)
+    return True
+
+
+def main():
+    log("=" * 60)
+    log("更新子进程启动，版本 %s" % VERSION)
+    log("目标目录：%s" % TARGET_DIR)
+    log("新版本目录：%s" % NEW_DIR)
+
+    if not os.path.exists(TARGET_DIR):
+        log("错误：目标目录不存在")
+        return
+    if not os.path.exists(NEW_DIR):
+        log("错误：新版本目录不存在")
+        return
+    if not os.path.exists(os.path.join(NEW_DIR, MAIN_NAME)):
+        log("错误：新版本缺少 %s" % MAIN_NAME)
+        return
+
+    wait_parent_exit(PARENT_PID, WAIT_SECONDS)
+
+    if IS_FROZEN:
+        staging = stage_new_version()
+        if staging and atomic_replace(staging):
+            write_applied()
+            start_app()
+        else:
+            log("更新失败，启动原版本")
+            start_app()
+        log("更新子进程结束")
+        log("=" * 60)
+        return
+
+    # 开发环境：覆盖模式（仅在源码目录跑测试时用到）
+    log("开发环境，使用覆盖模式")
+    try:
+        for item in os.listdir(TARGET_DIR):
+            if item in ("logs", "wallpaper_cache", "messages.db", ".git"):
+                continue
+            full = os.path.join(TARGET_DIR, item)
+            try:
+                shutil.rmtree(full) if os.path.isdir(full) else os.remove(full)
+            except Exception as e:
+                log("  删除失败：%s（%s）" % (item, e))
+        for item in os.listdir(NEW_DIR):
+            src = os.path.join(NEW_DIR, item)
+            dst = os.path.join(TARGET_DIR, item)
+            if os.path.isdir(src):
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+            else:
+                shutil.copy2(src, dst)
+        shutil.rmtree(NEW_DIR, ignore_errors=True)
+        write_applied()
+    except Exception as e:
+        log("覆盖模式失败：%s" % e)
+    start_app()
+    log("更新子进程结束")
+    log("=" * 60)
+
+
+if __name__ == "__main__":
+    main()
+'''

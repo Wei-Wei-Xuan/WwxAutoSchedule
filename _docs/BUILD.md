@@ -108,6 +108,15 @@ D:\InnoSetup6\ISCC.exe /Qp packaging\Setup.iss
 
 ## 五、可以做的静态检查（不需要构建权限）
 
+0. **网络/更新模块的 L2 测试**（不依赖打包，先跑这个）：
+   ```powershell
+   cd D:\WwxAutoSchedule
+   python tests\test_lan_network.py
+   python tests\test_updater_script.py
+   python tests\smoke_network_manager.py
+   python tests\e2e_two_nodes.py
+   python tests\smoke_ui_offscreen.py
+   ```
 1. `py_compile` 全部 py 文件
 2. 检查 `--include-data-file` 列出的文件是否都存在
 3. 检查 `main.py` 里是否有硬编码的绝对路径
@@ -115,3 +124,16 @@ D:\InnoSetup6\ISCC.exe /Qp packaging\Setup.iss
 5. 检查 `Setup.iss` 的 `Source:` 目标是否存在
 
 这些能提前排掉大部分"打包后才炸"的问题。
+
+---
+
+## 六、T4 之后打包注意事项
+
+1. **可选依赖 `ifaddr`**（MIT，纯 Python）：装了会让多网卡广播地址更准；
+   没装 `network/netinfo.py` 会自动降级为 `/24` 启发式，功能不缺失。
+   建议构建机执行 `python -m pip install ifaddr`，Nuitka 会自动收集。
+2. **新增了 `--run-updater` 入口**：打包后更新脚本由 `main.exe --run-updater <script>`
+   执行（旧版用 `sys.executable` 指向 python.exe，打包后是 main.exe，脚本从未执行）。
+   打包后必须真机验证一次更新流程，确认 `%APPDATA%\...\update\updater.log` 有内容。
+3. **端口未变**：12345/UDP、12346/TCP（现在是 HTTP）、12347/TCP。
+   如安装包含防火墙规则，按这三个端口放行即可。
