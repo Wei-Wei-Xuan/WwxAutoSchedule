@@ -60,6 +60,9 @@
 
 ## 待确认
 
+- [ ] `swap_course_dialog.py` 缺 `QFrame` / `QWidget` 两个 import → 点"替换课程（修改数据）"必然 NameError（被 try/except 吞掉，表现为点了没反应）。**修只要 2 个词**
+- [ ] `_replace_in_list` 只替换首个同名课 → 一天两节同名课时，显示变了、数据没变
+- [ ] `SettingsWindow` 每次点击都 new 一个，误触会叠窗（用户决定暂不做单例）
 - [ ] `core/file_utils.py`(29 行) 是否死代码（无 `.pyc`，疑似从未 import）
 - [ ] `ui/dialogs/swap_with_day_dialog.py`(183 行) 是否已接入（无 `.pyc`）
 - [ ] README 缺 v6.2 / v6.5；多分辨率适配是 v5.1 还是 v5.6（三处矛盾）
