@@ -1,0 +1,121 @@
+# 打包构建（BUILD）
+
+> 实测日期：2026-11-27 ｜ 结论基于真机探测，不是推断。
+> 目的：下次要打包时，读这一份就够，不必重新摸索。
+
+---
+
+## 一、工具链现状
+
+| 组件 | 状态 | 位置 / 版本 |
+|---|---|---|
+| Python | ✅ | 3.11.5 `C:\Users\Administrator\AppData\Local\Programs\Python\Python311\python.exe` |
+| PyQt5 | ✅ | 已装在同环境 site-packages |
+| **Nuitka** | ✅ | **4.1.3**（Python→C 转译 + 编译，就是 README 里说的那个库） |
+| C 编译器 | ✅ | Visual Studio **Community 2022**（含 VC++ 工具链，vswhere 可检出） |
+| **Inno Setup** | ❌ **未安装** | 只有安装器 `packaging/innosetup-6.7.3.exe`，`Program Files` 下无 `ISCC.exe` |
+| D 盘 | ✅ 存在 | 可用于 ASCII 构建路径 |
+
+注意：README 里的 "SetUp.exe" 实际指 **Inno Setup 编译器 ISCC.exe**，命令行用法 `ISCC.exe /Qp Setup.iss`，不需要图形界面。
+
+---
+
+## 二、两个硬障碍
+
+### 2.1 中文路径
+
+README 第 11 节明确要求全英文路径。当前工作区：
+
+```
+E:\Programming\Python\vibe coding课表项目26年暑假项目\
+```
+
+含中文和空格，**Nuitka 必失败**。所以构建前必须：
+
+```powershell
+robocopy "E:\...\Schedule7.5" "D:\Schedule7.5" /MIR /XD __pycache__ build_nuitka
+```
+
+`main.py` 里的相对路径（`icon.ico`、`myfont.TTF`、`about.html`、`Resource\`）都相对于脚本目录，复制后能正常工作。
+
+### 2.2 沙箱写权限（当前最实际的卡点）
+
+实测结果（2026-11-27）：
+
+| 路径 | 写入 | 后果 |
+|---|---|---|
+| `D:\_dsh_probe.txt` | ❌ 拒绝访问 | 无法建构建目录 |
+| `%LOCALAPPDATA%\Nuitka\` | ❌ 拒绝访问 | **Nuitka 无法写编译器缓存** |
+| `%TEMP%` | ❌ 拒绝访问 | 无法解压/中转 |
+| 工作区内 | ✅ 允许 | 仅此一处 |
+
+证据：`python -m nuitka --version` 直接抛
+
+```
+SConsLockFailure: Timeout waiting for lock on
+C:\Users\Administrator\AppData\Local\Nuitka\Nuitka\Cache\scons-msvc-config\content-14.3.json
+```
+
+不是 Nuitka 坏了，是它写不了缓存目录。
+
+**结论：在默认 `workspace-write` 权限下，Nuitka 构建与 Inno Setup 安装都必然失败。**
+
+---
+
+## 三、构建步骤（拿到权限后照做）
+
+### 3.1 Nuitka（生成 main.dist）
+
+```powershell
+robocopy "E:\...\Schedule7.5" "D:\Schedule7.5" /MIR /XD __pycache__ build_nuitka
+cd /d D:\Schedule7.5
+python -m nuitka --standalone --msvc=latest --windows-console-mode=disable `
+  --enable-plugin=pyqt5 `
+  --include-data-dir=Resource=Resource `
+  --include-data-file=icon.ico=icon.ico `
+  --include-data-file=myfont.TTF=myfont.TTF `
+  --include-data-file=about.html=about.html `
+  --include-data-file=ui\schedule_creator_style.qss=ui\schedule_creator_style.qss `
+  --output-dir=build_nuitka --assume-yes-for-downloads `
+  --windows-icon-from-ico=icon.ico main.py
+```
+
+产物：`D:\Schedule7.5\build_nuitka\main.dist\`
+
+**耗时**：PyQt5 standalone 通常 **10–30 分钟**（首次更久，要下载/编译依赖）。必须用后台任务跑，不能同步等。
+
+> 注意：README 写的是 `--include-data-file=myfont.ttf`（小写），实际文件名是 `myfont.TTF`。Windows 不区分大小写，无影响。
+
+### 3.2 Inno Setup（生成安装包）
+
+```powershell
+# 静默安装（装到非系统盘，避开 Program Files 权限）
+.\innosetup-6.7.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\InnoSetup6"
+
+# 编译
+D:\InnoSetup6\ISCC.exe /Qp packaging\Setup.iss
+```
+
+`packaging/Setup.iss` 里是**写死的绝对路径**（`D:\Schedule7.5\build_nuitka`），换目录必须同步改第 34/36/47/48 行。
+
+---
+
+## 四、三个可行方案
+
+| 方案 | 做法 | 前提 | 评价 |
+|---|---|---|---|
+| **A** | 批准一次 `danger-full-access`，由 AI 全流程执行 | 用户点一次授权 | 一步到位，但要等 10–30 分钟且占用会话 |
+| **B** | AI 写 `packaging\build.ps1` 一键脚本，用户双击运行 | 无 | **推荐**：脚本固化，用户以后一句话搞定，不受沙箱限制 |
+| **C** | AI 只做静态检查（语法、路径、依赖完整性），构建交给用户 | 无 | 最保守，但无法验证"真能打包" |
+
+---
+
+## 五、可以做的静态检查（不需要构建权限）
+
+1. `py_compile` 全部 py 文件
+2. 检查 `--include-data-file` 列出的文件是否都存在
+3. 检查 `main.py` 里是否有硬编码的绝对路径
+4. 检查 `Resource/` 是否被代码以相对路径引用完整
+5. 检查 `Setup.iss` 的 `Source:` 目标是否存在
+
+这些能提前排掉大部分"打包后才炸"的问题。

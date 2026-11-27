@@ -60,6 +60,8 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
 | `_docs/DECISIONS.md` | 已定决策，**不要重新讨论** |
 | `_docs/TODO.md` | 当前任务、下一步、待确认事项 |
 | `_docs/design/` | 网络模块相关设计与历史说明 |
+| `_docs/changes/` | 历次修复的根因、设计、验证与未验证点（**复查时先读这里，别重读源码**） |
+| `_docs/BUILD.md` | 打包工具链现状、沙箱限制、Nuitka 与 Inno Setup 的确切命令 |
 
 ## 7. 当前状态
 
