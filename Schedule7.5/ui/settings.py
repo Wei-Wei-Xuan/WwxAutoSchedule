@@ -21,6 +21,7 @@ from PyQt5.QtCore import Qt, pyqtSignal, QDate, QTimer
 from PyQt5.QtGui import QFont, QIcon
 
 from ui.base_window import BaseWindow
+from ui.idle_autoclose import IdleAutoClose
 from ui.countdown import CountdownWindow
 from ui.schedule_creator import ScheduleCreatorWindow
 from ui.theme_preferences_window import ThemePreferencesWindow
@@ -46,11 +47,36 @@ class SettingsWindow(QDialog, BaseWindow):
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
 
         self._init_module()
+        # 45 秒无操作自动关闭：误触后不会一直挡住主界面。
+        # 只要还有其它窗口（如课表编辑器）或模态框开着，就暂缓，绝不误关。
+        self._idle_autoclose = IdleAutoClose(self, 45, guard=self._allow_idle_close)
         # 启动定时器定期检查未读消息
         self._unread_check_timer = QTimer(self)
         self._unread_check_timer.timeout.connect(self._update_feedback_button_style)
         self._unread_check_timer.start(10000)  # 每10秒检查一次
         logger.info("设置窗口已打开")
+
+    def _allow_idle_close(self) -> bool:
+        """
+        是否允许空闲自动关闭本窗口。
+        只要还存在其它可见窗口（例如课表编辑器、外观设置）或模态对话框，
+        就返回 False —— 用户很可能正在配置，不能被自动关掉。
+        """
+        try:
+            if QApplication.activeModalWidget() is not None:
+                return False
+            for widget in QApplication.topLevelWidgets():
+                if widget is self or widget is self.tkRun:
+                    continue
+                if not widget.isVisible():
+                    continue
+                if widget.windowType() in (Qt.Popup, Qt.ToolTip):
+                    continue
+                return False
+            return True
+        except Exception as e:
+            logger.error(f"判断空闲关闭条件失败: {e}", exc_info=True)
+            return False
 
     def _init_module(self):
         self.setWindowTitle('课表设置')

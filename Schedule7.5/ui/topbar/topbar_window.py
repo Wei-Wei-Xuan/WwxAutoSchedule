@@ -37,6 +37,7 @@ from config import DEFAULT_SCREENSAVER_CONFIG, DEFAULT_COURSE_NAMES
 
 from core.power_scheduler import PowerScheduler
 from ui.shutdown_dialog import ShutdownDialog
+from ui.idle_autoclose import IdleAutoClose
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -92,8 +93,12 @@ class TopBarWindow(QMainWindow, BaseWindow):
         self.schedule_data = schedule_data or {}
         self.class_name = self.schedule_data.get('class_name', '未知班级')
         self.all_class_name_list = self.schedule_data.get('all_class_name_list', list(DEFAULT_COURSE_NAMES))
-        self.class_dir = {int(k): v for k, v in self.schedule_data.get('class_dir', {}).items()}
-        self.class_dir_even = {int(k): v for k, v in self.schedule_data.get('class_dir_even', {}).items()}
+        # 基线：课表文件里的原始数据，只有"更换所有周"才会改它并落盘
+        self._base_class_dir = {int(k): list(v) for k, v in self.schedule_data.get('class_dir', {}).items()}
+        self._base_class_dir_even = {int(k): list(v) for k, v in self.schedule_data.get('class_dir_even', {}).items()}
+        # 视图：基线 + 今天的临时覆盖，界面与状态判定都用它
+        self.class_dir = {k: list(v) for k, v in self._base_class_dir.items()}
+        self.class_dir_even = {k: list(v) for k, v in self._base_class_dir_even.items()}
 
         actual_week = datetime.now().isocalendar()[2]
         config_mgr = ConfigManager()
@@ -109,6 +114,18 @@ class TopBarWindow(QMainWindow, BaseWindow):
             self._custom_week = actual_week
 
         self.is_even_week = ScheduleManager.calc_is_even_week(self.schedule_data)
+
+        # ========== 叠加"仅当天"的换课覆盖（当天内重启仍然有效） ==========
+        self._apply_daily_changes()
+        self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
+        if self.class_dir_even:
+            self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
+
+        # ========== 跨天检测 ==========
+        self._today_marker = datetime.now().date()
+        self._day_rollover_timer = QTimer(self)
+        self._day_rollover_timer.timeout.connect(self._check_day_rollover)
+        self._day_rollover_timer.start(30000)
 
         config_manager = ConfigManager()
         config = config_manager.get_config()
@@ -535,6 +552,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
                 return
 
             dialog = CourseSelectDialog(old_text, course_list, self)
+            IdleAutoClose(dialog, 15)   # 15 秒无操作自动关闭
             if dialog.exec_() == QDialog.Accepted:
                 new_name = dialog.get_selected_course()
                 if not new_name or new_name == old_text:
@@ -546,6 +564,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
                 btn_today = msg_box.addButton("仅更换当天", QMessageBox.YesRole)
                 btn_all = msg_box.addButton("更换所有周的同一天", QMessageBox.NoRole)
                 msg_box.addButton("取消", QMessageBox.RejectRole)
+                IdleAutoClose(msg_box, 15)   # 15 秒无操作自动关闭
                 msg_box.exec_()
 
                 clicked = msg_box.clickedButton()
@@ -566,11 +585,22 @@ class TopBarWindow(QMainWindow, BaseWindow):
     def _replace_course_scope(self, weekday, old_name, new_name, scope="today_only"):
         try:
             if scope == "today_only":
-                self._replace_in_list(self.class_dir.get(weekday, []), old_name, new_name)
+                # 只改视图 + 记进 config.json 当日覆盖，绝不写课表文件
+                target = self.class_dir_even if self.is_even_week else self.class_dir
+                if weekday in target:
+                    self._replace_in_list(target[weekday], old_name, new_name)
+                elif weekday in self.class_dir:
+                    self._replace_in_list(self.class_dir[weekday], old_name, new_name)
+                ConfigManager().add_daily_change(
+                    weekday, old_name, new_name, self.is_even_week
+                )
             elif scope == "all_weeks":
-                self._replace_in_list(self.class_dir.get(weekday, []), old_name, new_name)
-                self._replace_in_list(self.class_dir_even.get(weekday, []), old_name, new_name)
-            self._save_current_schedule()
+                # 基线 + 视图一起改，然后落盘
+                for day_map in (self.class_dir, self.class_dir_even,
+                                self._base_class_dir, self._base_class_dir_even):
+                    if weekday in day_map:
+                        self._replace_in_list(day_map[weekday], old_name, new_name)
+                self._save_current_schedule()
 
             self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
             if self.class_dir_even:
@@ -583,6 +613,51 @@ class TopBarWindow(QMainWindow, BaseWindow):
             logger.info(f"横版替换课程：{old_name} -> {new_name}，范围：{scope}")
         except Exception as e:
             logger.error(f"替换课程范围失败: {e}", exc_info=True)
+
+    def _apply_daily_changes(self):
+        """把 config.json 里"今天"的换课覆盖叠加到视图上（不动基线）。"""
+        try:
+            changes = ConfigManager().get_daily_changes()
+            for ch in changes:
+                try:
+                    wd = int(ch.get("weekday", 0))
+                    old_name = ch.get("old", "")
+                    new_name = ch.get("new", "")
+                    if not wd or not old_name or not new_name:
+                        continue
+                    target = self.class_dir_even if ch.get("even") else self.class_dir
+                    if wd in target:
+                        self._replace_in_list(target[wd], old_name, new_name)
+                    elif wd in self.class_dir:
+                        self._replace_in_list(self.class_dir[wd], old_name, new_name)
+                except Exception as item_err:
+                    logger.warning(f"应用当日覆盖条目失败: {ch}, {item_err}")
+            if changes:
+                logger.info(f"横版已应用当日换课覆盖 {len(changes)} 条（仅今日有效）")
+        except Exception as e:
+            logger.error(f"应用当日换课覆盖失败: {e}", exc_info=True)
+
+    def _check_day_rollover(self):
+        """跨天检测：日期一变，昨天的覆盖立即作废。"""
+        try:
+            today = datetime.now().date()
+            if today == getattr(self, "_today_marker", today):
+                return
+            self._today_marker = today
+            ConfigManager().clear_daily_changes()
+            self.class_dir = {k: list(v) for k, v in self._base_class_dir.items()}
+            self.class_dir_even = {k: list(v) for k, v in self._base_class_dir_even.items()}
+            self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
+            if self.class_dir_even:
+                self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
+            ConfigManager().clear_display_week_override()
+            self._is_custom_week = False
+            self.week = datetime.now().isocalendar()[2]
+            self._custom_week = self.week
+            self._rebuild_course_buttons()
+            logger.info("横版检测到跨天：已清除昨日换课覆盖")
+        except Exception as e:
+            logger.error(f"横版跨天处理失败: {e}", exc_info=True)
 
     def _replace_in_list(self, day_list, old_name, new_name):
         for i in range(len(day_list)):
@@ -604,9 +679,9 @@ class TopBarWindow(QMainWindow, BaseWindow):
                 return
             with open(schedule_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
-            if self.class_dir_even:
-                data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
+            data["class_dir"] = {str(k): v for k, v in self._base_class_dir.items()}
+            if self._base_class_dir_even:
+                data["class_dir_even"] = {str(k): v for k, v in self._base_class_dir_even.items()}
             with open(schedule_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=4)
         except Exception as e:

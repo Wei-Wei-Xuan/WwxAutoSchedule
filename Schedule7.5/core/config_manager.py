@@ -53,6 +53,8 @@ class ConfigManager:
                     self._config["display_week_override"] = 0
                 if "display_week_override_date" not in self._config:
                     self._config["display_week_override_date"] = ""
+                if "daily_course_changes" not in self._config:
+                    self._config["daily_course_changes"] = {"date": "", "changes": []}
                 if "wallpaper" not in self._config:
                     self._config["wallpaper"] = {
                         "mode": "random",
@@ -81,6 +83,7 @@ class ConfigManager:
             "window_mode": "vertical",
             "display_week_override": 0,
             "display_week_override_date": "",
+            "daily_course_changes": {"date": "", "changes": []},
             "window_geometry": {"width": 0, "height": 0, "x": 0, "y": 0, "word_size": 45},
             "screensaver_config": {
                 "enabled": True,
@@ -239,6 +242,49 @@ class ConfigManager:
             "display_week_override": 0,
             "display_week_override_date": ""
         })
+
+    # ================= 当日换课覆盖（"仅更换当天"） =================
+    # 与课表文件里的 class_dir 基线物理隔离：只存"今天"的改动，
+    # 日期一变就自动作废，永远不会污染用户的课表 JSON。
+
+    def get_daily_changes(self) -> list:
+        """返回今天的换课覆盖列表；日期不是今天就自动清空并返回空列表。"""
+        try:
+            data = self.get("daily_course_changes", {})
+            if not isinstance(data, dict):
+                return []
+            today = datetime.now().strftime("%Y-%m-%d")
+            if data.get("date") != today:
+                if data.get("changes"):
+                    self.clear_daily_changes()
+                return []
+            changes = data.get("changes", [])
+            return changes if isinstance(changes, list) else []
+        except Exception as e:
+            self.logger.error(f"读取当日换课覆盖失败: {e}", exc_info=True)
+            return []
+
+    def add_daily_change(self, weekday: int, old_name: str, new_name: str,
+                         is_even_week: bool) -> bool:
+        """追加一条"仅当天"的换课记录（当天内重启仍然有效）。"""
+        try:
+            changes = self.get_daily_changes()
+            changes.append({
+                "weekday": int(weekday),
+                "old": old_name,
+                "new": new_name,
+                "even": bool(is_even_week)
+            })
+            today = datetime.now().strftime("%Y-%m-%d")
+            return self.update({
+                "daily_course_changes": {"date": today, "changes": changes}
+            })
+        except Exception as e:
+            self.logger.error(f"写入当日换课覆盖失败: {e}", exc_info=True)
+            return False
+
+    def clear_daily_changes(self) -> bool:
+        return self.update({"daily_course_changes": {"date": "", "changes": []}})
 
     # ================= 壁纸配置 =================
     def get_wallpaper_config(self) -> Dict[str, Any]:
