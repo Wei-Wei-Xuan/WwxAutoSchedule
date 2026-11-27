@@ -679,6 +679,37 @@ class Updater(QObject):
             pass
         return True
 
+    # ---------- 残留清理 ----------
+    def cleanup_leftovers(self) -> int:
+        """
+        更新后旧版本目录/<name>_new 会留在程序目录旁边（更新进程当时还在运行，删不掉）。
+        新版本启动几秒后调用这里清理，避免占磁盘、也避免下次替换时目录冲突。
+        """
+        exe_dir = self._get_exe_dir().rstrip("\\/")
+        if not exe_dir:
+            return 0
+        parent = os.path.dirname(exe_dir)
+        base = os.path.basename(exe_dir)
+        if not parent or not base or not os.path.isdir(parent):
+            return 0
+
+        removed = 0
+        for name in os.listdir(parent):
+            if name == base:
+                continue
+            if not (name.startswith(base + "_old") or name == base + "_new"):
+                continue
+            path = os.path.join(parent, name)
+            if not os.path.isdir(path):
+                continue
+            try:
+                shutil.rmtree(path)
+                removed += 1
+                logger.info(f"[更新] 已清理残留目录：{path}")
+            except Exception as e:
+                logger.debug(f"[更新] 残留目录暂未清理（可能仍被占用）：{path}：{e}")
+        return removed
+
     # ---------- 备份 ----------
     def _backup_current_version(self) -> bool:
         exe_dir = self._get_exe_dir()
@@ -938,7 +969,9 @@ def stage_new_version():
 
 
 def atomic_replace(staging_dir):
-    old_dir = TARGET_DIR + "_old"
+    # 用带时间戳的备份名：更新进程本身还在 _old 里运行，Windows 删不掉正在运行的 exe。
+    # 若固定叫 _old，下次更新时目录已存在会导致 rename 失败；交给新版本启动后清理。
+    old_dir = TARGET_DIR + "_old_" + time.strftime("%Y%m%d%H%M%S")
     if os.path.exists(old_dir):
         shutil.rmtree(old_dir, ignore_errors=True)
     if not rename_with_retry(TARGET_DIR, old_dir):
@@ -948,8 +981,7 @@ def atomic_replace(staging_dir):
         log("移入新版本失败，回滚...")
         rename_with_retry(old_dir, TARGET_DIR)
         return False
-    log("原子替换成功")
-    shutil.rmtree(old_dir, ignore_errors=True)
+    log("原子替换成功（旧版本保留在 %s，下次启动清理）" % old_dir)
     return True
 
 

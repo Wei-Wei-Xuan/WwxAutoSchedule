@@ -289,6 +289,19 @@ def main():
     app = QApplication(sys.argv)
     logger.debug("[主程序] QApplication 创建成功")
 
+    # 更新后旧版本目录会留在程序目录旁（更新进程当时还在运行，删不掉）。
+    # 等 5 秒再清理，避免和还没退出的更新进程抢文件。
+    def _cleanup_update_leftovers():
+        try:
+            from update.updater import Updater
+            removed = Updater().cleanup_leftovers()
+            if removed:
+                logger.info(f"[更新] 启动清理：移除 {removed} 个旧版本残留目录")
+        except Exception as e:
+            logger.debug(f"[更新] 启动清理失败：{e}")
+
+    QTimer.singleShot(5000, _cleanup_update_leftovers)
+
     # 加载瘦金体字体
     font_family = load_custom_font()
     theme_manager = ThemeManager()

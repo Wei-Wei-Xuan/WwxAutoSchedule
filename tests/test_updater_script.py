@@ -78,13 +78,24 @@ class UpdaterScriptTests(unittest.TestCase):
 
         self.assertTrue(os.path.isfile(os.path.join(self.target, "new_only.txt")))
         self.assertFalse(os.path.exists(os.path.join(self.target, "old_only.txt")))
-        self.assertFalse(os.path.exists(self.target + "_old"))
 
         applied = os.path.join(self.updater.UPDATE_DIR, "applied.json")
         self.assertTrue(os.path.isfile(applied))
         with open(applied, "r", encoding="utf-8") as f:
             data = json.load(f)
         self.assertEqual(data["version"], "9.9.9")
+
+    def test_cleanup_leftovers(self):
+        old_dir = self.target + "_old_20260101120000"
+        new_dir = self.target + "_new"
+        os.makedirs(old_dir)
+        os.makedirs(new_dir)
+        # 让 cleanup 以 self.target 为"当前程序目录"
+        self.updater._get_exe_dir = lambda: self.target
+        removed = self.updater.cleanup_leftovers()
+        self.assertGreaterEqual(removed, 2)
+        self.assertFalse(os.path.exists(old_dir))
+        self.assertFalse(os.path.exists(new_dir))
 
     def test_missing_main_exe_aborts_without_damage(self):
         os.remove(os.path.join(self.new, "main.exe"))

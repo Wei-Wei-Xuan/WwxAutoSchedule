@@ -9,7 +9,7 @@
 
 项目 **v7.5**（Python 3.11 + PyQt5，约 **17,600 行 / 54 个 py**）。
 刚完成 **T4：局域网通信模块整体重写**——TCP 自定义帧换成 HTTP，更新链路重做，
-L2 自动化测试 **39 + 3 + 3 个冒烟** 全部通过。
+L2 自动化测试 **39 + 4 + 3 个冒烟** 全部通过。
 **下一步是 T5（自动更新模块进一步优化：增量/断点）。**
 
 ---
@@ -62,8 +62,8 @@ network/network_manager.py  装配；ensure_file_server() / get_file_url(peer_ip
   → .part 断点续传（3 次退避）→ SHA-256 → 解压（zip-slip 防护/自动展平）
   → 启动更新脚本（打包后走 main.exe --run-updater）
   → 主程序 1.5s 后退出（main.py 新增）→ 脚本等父进程退出（上限 90s）
-  → 跨盘先暂存到同盘 → 原子替换 → 写 applied.json → 重启
-  → 新版本启动读 applied.json 更新 app_version
+  → 跨盘先暂存到同盘 → 原子替换（旧目录带时间戳保留）→ 写 applied.json → 重启
+  → 新版本启动读 applied.json 更新 app_version，5 秒后清理旧版本目录
 ```
 
 ---
