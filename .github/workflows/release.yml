@@ -1,0 +1,90 @@
+name: release
+
+# 打一个 v* 标签（例如 v7.7）→ 自动在 Windows 上编译、生成更新包和安装包、发布 Release。
+# 客户端下次检查更新时就能看到它（update_v<版本>.zip + latest.json）。
+#
+# 前置约定：
+#   1. Schedule7.5/version.py 的 APP_VERSION 必须等于标签（去掉 v），否则打包脚本会直接失败；
+#   2. 仓库 Settings → Actions → General 允许 Actions 运行；工作流只需要默认的 GITHUB_TOKEN；
+#   3. 公开仓库的标准 runner 不计费；私有仓库会消耗 Actions 配额。
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PyQt5 nuitka ifaddr
+
+      - name: 编译（Nuitka standalone）
+        shell: pwsh
+        working-directory: Schedule7.5
+        run: >
+          python -m nuitka --standalone --msvc=latest --windows-console-mode=disable
+          --enable-plugin=pyqt5
+          --include-data-dir=Resource=Resource
+          --include-data-file=icon.ico=icon.ico
+          --include-data-file=myfont.TTF=myfont.TTF
+          --include-data-file=about.html=about.html
+          --include-data-file=ui\schedule_creator_style.qss=ui\schedule_creator_style.qss
+          --include-package-data=certifi --include-package=ifaddr
+          --output-dir=build_nuitka --assume-yes-for-downloads
+          --windows-icon-from-ico=icon.ico main.py
+
+      - name: 生成更新包（zip + sha256 + latest.json）
+        shell: pwsh
+        run: >
+          python packaging/make_release.py
+          --dist Schedule7.5/build_nuitka/main.dist
+          --version ${{ github.ref_name }}
+          --out dist
+
+      - name: 生成安装包（Inno Setup）
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          $v = "${{ github.ref_name }}".TrimStart("v")
+          & $iscc "/DMyAppVersion=$v" "packaging\Setup.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup 编译失败" }
+
+      - name: 发布到 GitHub Release
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $assets = @(Get-ChildItem dist\update_*.zip, dist\latest.json, dist\WwxAutoSchedule_Setup_*.exe |
+                      ForEach-Object { $_.FullName })
+          $assets | ForEach-Object { Write-Host "asset: $_" }
+          python packaging/publish_release.py --tag ${{ github.ref_name }} `
+            --title ${{ github.ref_name }} --generate-notes --asset $assets
+
+      - name: 保存构建产物（排错用）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: dist/
+          if-no-files-found: warn

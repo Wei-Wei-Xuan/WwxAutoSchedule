@@ -5,6 +5,7 @@ main.build/
 *.build/
 *.onefile-build/
 nuitka-crash-report.xml
+dist/
 
 # ===== 可执行文件与安装包（体积大，非源码）=====
 *.exe

@@ -100,6 +100,9 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
   6. 发布脚本 `packaging/make_release.py`（ZIP + sha256 + latest.json）；
   7. 验证：新增 28+6 个 L2/冒烟测试全绿，T4/T6 回归全绿。**L3 真机待验收**；
      详情 `_docs/changes/2026-11-28-GitHub自动更新接入.md`。
+  8. **v7.6 已发布**：Release 含 `update_v7.6.zip`（116.9 MB）+ `WwxAutoSchedule_Setup_v7.6.exe`
+     （105.1 MB）；客户端实测 116.9 MB / 180 s / SHA-256 通过；
+     `.github/workflows/release.yml` 已就位（推 `v*` tag 自动构建发布）。
 - **下一任务（T6 阶段 2）**："仅渲染字体"覆盖层模式，先出方案再实现，用户逐步监督。
 - **未完成的小需求**：壁纸可视化配置器（独立工具，导出 `style.json`）。
 - **已知未修**：`swap_course_dialog.py` 缺 `QFrame/QWidget` import（点击"替换课程"会静默失败）；`_replace_in_list` 只替换首个同名课。

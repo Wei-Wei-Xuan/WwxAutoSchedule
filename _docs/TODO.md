@@ -7,7 +7,7 @@
 
 ## 进行中
 
-### T5 · GitHub Releases 自动更新 ✅ 代码完成（L1/L2 全绿），待 L3 真机 + 真仓库
+### T5 · GitHub Releases 自动更新 ✅ v7.6 已发布，链路已打通（待真机验收）
 
 **已完成（2026-11-28）**
 
@@ -15,23 +15,28 @@
 - 实施记录：`_docs/changes/2026-11-28-GitHub自动更新接入.md`
 - 新增：`version.py`、`utils/version_utils.py`、`utils/time_sync.py`、`utils/net_tls.py`、
   `update/github_source.py`、`update/github_download.py`、`update/github_updater.py`、
-  `packaging/make_release.py`
+  `packaging/make_release.py`、`packaging/publish_release.py`
 - 改动：`update/updater.py`（meta 写入 / 本地安装 / 剩余空间）、
   `core/config_manager.py`（github_update 默认值）、`main.py`（版本同步 / 调度 / 校时）、
   `ui/settings.py`（作者窗口三个按钮）
 - 交互：`download_only`（下载完下次启动装），一体机晚上关机 → 第二天生效
 - 无需镜像：走 `api.github.com` 资产接口 302 到 CDN，24 线程 110 MB/118 s
 - TLS：`utils/net_tls.py` 用 Windows 证书库（本机 Watt Toolkit 自签证书 / 学校 TLS 审计都能过）
-- 仓库已建并推送：`https://github.com/Wei-Wei-Xuan/WwxAutoSchedule`（public，main）
-- **注意：T5/T6 代码还没提交**，GitHub 上目前只到 T4（`76dd7b7`）
+- 仓库：`https://github.com/Wei-Wei-Xuan/WwxAutoSchedule`（public，main）
+- 代码已提交并推送（`1189108`，T5 + T6）
+- **v7.6 已发布**：`https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.6`
+  - `update_v7.6.zip`（116.9 MB，SHA-256 `05b8fe19…`）
+  - `WwxAutoSchedule_Setup_v7.6.exe`（105.1 MB，Inno Setup，含防火墙规则）
+  - `latest.json` / `.sha256`
+  - 客户端 `fetch_latest` 实测看到 7.6 + digest；24 线程分段下载实测通过（见 changes 第 12 节）
+- **Actions 自动发布**：`.github/workflows/release.yml`（打 `v*` tag 即构建并发布）
 - 测试：新增 28 个 L2 + 6 项冒烟；T4/T6 回归全绿
 
 **待用户（L3）**
 
-1. 建公开仓库 → 改 `version.py` 的 `GITHUB_REPO`；
-2. 打一次 7.6 → `make_release.py` → `gh release create`；
-3. 真机验证：下载 → 重启 → 版本变新；打包后 HTTPS 是否正常（certifi）；
-4. 校时计划任务在真机是否注册成功（本机沙箱禁 `schtasks`，只能到现场验）。
+1. 真机装 `WwxAutoSchedule_Setup_v7.6.exe` → 看设置里版本号是否 7.6；
+2. 改一行代码发 v7.7（或先打 tag 试 Actions）→ 客户端 6 小时内自动下载 → 重启后版本变新；
+3. 校时计划任务在真机是否注册成功（本机沙箱禁 `schtasks`，只能到现场验）。
 
 ### T6 · 壁纸导入模块（阶段 1）✅ 代码完成，待 L3 真机验收
 

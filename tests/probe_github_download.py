@@ -28,7 +28,10 @@ import sys
 import threading
 import time
 
-import requests
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "Schedule7.5"))
+
+from utils import net_tls  # noqa: E402  （Windows 证书库：兼容 Watt Toolkit / 学校 TLS 审计）
 
 API = "https://api.github.com"
 UA = "WwxAutoSchedule-probe"
@@ -42,7 +45,8 @@ def log(msg):
 
 def get_latest_release(repo, asset_pattern=None):
     url = f"{API}/repos/{repo}/releases/latest"
-    r = requests.get(url, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"},
+    with net_tls.new_session() as sess:
+        r = sess.get(url, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"},
                      timeout=(8, 20))
     if r.status_code == 403 or r.status_code == 429:
         reset = r.headers.get("X-RateLimit-Reset", "?")
@@ -75,7 +79,8 @@ def get_latest_release(repo, asset_pattern=None):
 
 def get_signed_url(asset_url):
     """asset API + application/octet-stream → 302 Location（CDN 签名地址）。"""
-    r = requests.get(asset_url,
+    with net_tls.new_session() as sess:
+        r = sess.get(asset_url,
                      headers={"User-Agent": UA, "Accept": "application/octet-stream"},
                      timeout=(8, 20), allow_redirects=False)
     if r.status_code in (301, 302, 303, 307, 308):
@@ -115,24 +120,31 @@ class Downloader:
         while got < expected and attempt < MAX_RETRY:
             attempt += 1
             try:
-                with requests.get(self.signed_url,
-                                  headers={"User-Agent": UA,
-                                           "Range": f"bytes={start + got}-{end}"},
-                                  stream=True, timeout=(10, 25)) as resp:
-                    if resp.status_code == 403:
-                        log(f"分段 {idx}: 签名过期，重新申请")
-                        self.refresh_url()
-                        continue
-                    if resp.status_code != 206:
-                        raise IOError(f"HTTP {resp.status_code}")
-                    with open(self.path, "r+b") as f:
-                        for chunk in resp.iter_content(CHUNK):
-                            if not chunk:
-                                continue
-                            self._write(f, start + got, chunk)
-                            got += len(chunk)
-                            with self.lock:
-                                self.done += len(chunk)
+                sess = net_tls.new_session()
+                try:
+                    resp = sess.get(self.signed_url,
+                                    headers={"User-Agent": UA,
+                                             "Range": f"bytes={start + got}-{end}"},
+                                    stream=True, timeout=(10, 25))
+                    try:
+                        if resp.status_code == 403:
+                            log(f"分段 {idx}: 签名过期，重新申请")
+                            self.refresh_url()
+                            continue
+                        if resp.status_code != 206:
+                            raise IOError(f"HTTP {resp.status_code}")
+                        with open(self.path, "r+b") as f:
+                            for chunk in resp.iter_content(CHUNK):
+                                if not chunk:
+                                    continue
+                                self._write(f, start + got, chunk)
+                                got += len(chunk)
+                                with self.lock:
+                                    self.done += len(chunk)
+                    finally:
+                        resp.close()
+                finally:
+                    sess.close()
             except Exception as e:
                 log(f"分段 {idx}: 第 {attempt} 次中断（{type(e).__name__}），已存 {got} B，续传")
                 time.sleep(0.8 * attempt)
@@ -144,7 +156,7 @@ class Downloader:
 def download(release, out_path, segments):
     size = release["size"]
     signed = get_signed_url(release["asset_url"])
-    log(f"CDN 地址已获取（不经过 github.com）")
+    log("CDN 地址已获取（不经过 github.com）")
 
     # 预分配：先占满大小，各线段写入自己的区间
     with open(out_path, "wb") as f:

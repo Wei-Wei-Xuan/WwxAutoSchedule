@@ -3,7 +3,10 @@
 ; Non-commercial use only
 
 #define MyAppName "WwxAutoSchedule"
-#define MyAppVersion "7.5"
+; 版本号由 ISCC 命令行 /DMyAppVersion=7.6 覆盖；本地双击编译时用下面的默认值
+#ifndef MyAppVersion
+  #define MyAppVersion "7.6"
+#endif
 #define MyAppPublisher "WWX"
 #define MyAppExeName "main.exe"
 
@@ -31,9 +34,9 @@ InfoBeforeFile=POSTINSTALL.txt
 InfoAfterFile=PREINSTALL.txt
 ; Uncomment the following line to run in non administrative install mode (install for current user only).
 ;PrivilegesRequired=lowest
-OutputDir=D:\Schedule7.5\build_nuitka
-OutputBaseFilename=WwxAutoSchedule_Setup
-SetupIconFile=D:\Schedule7.5\icon.ico
+OutputDir=..\dist
+OutputBaseFilename=WwxAutoSchedule_Setup_v{#MyAppVersion}
+SetupIconFile=..\Schedule7.5\icon.ico
 SolidCompression=yes
 WizardStyle=modern dark windows11
 
@@ -44,8 +47,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "D:\Schedule7.5\build_nuitka\main.dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "D:\Schedule7.5\build_nuitka\main.dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\Schedule7.5\build_nuitka\main.dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\Schedule7.5\build_nuitka\main.dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
 [Icons]
@@ -53,5 +56,10 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+; 局域网通信需要的入站规则（T4：12345/UDP 发现，12346/TCP 消息，12347/TCP 文件）
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WwxAutoSchedule TCP"""; Flags: runhidden; StatusMsg: "配置防火墙（TCP）..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WwxAutoSchedule TCP"" dir=in action=allow protocol=TCP localport=12346,12347 profile=any"; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""WwxAutoSchedule UDP"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""WwxAutoSchedule UDP"" dir=in action=allow protocol=UDP localport=12345 profile=any"; Flags: runhidden
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
