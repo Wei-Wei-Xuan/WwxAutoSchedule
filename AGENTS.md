@@ -51,6 +51,23 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
 - 读代码先 `grep` 定位再读片段；**禁止整树通读**。
 - 每轮结束更新 `_docs/TODO.md` 的「进行中」与本文件第 7 节。
 
+### 5.1 执行环境的硬限制（2026-11-28 实测，**遇到就停，别重试**）
+
+本工作区被 Windows 安全功能监视，**从这边命令行启动的子进程**可能被降权/拦截：
+
+- Inno Setup / NSIS 安装器：创建临时目录或写 Program Files 报 `Error 5 拒绝访问`；
+- .NET 程序：进程被降到"中完整性"，写 `C:\Program Files` 被拒；
+- Nuitka onefile：往 `%TEMP%` 解压自己的 DLL 被拒；
+- `schtasks` 创建计划任务也可能被拒。
+
+**但用户双击安装包是正常令牌，实测可以安装成功。**
+
+规则：
+1. 出现"命令行能写 D 盘、不能写 C 盘 / 临时目录 / HKLM"这类现象，**立即停止**，
+   把错误原文交给用户，请他手动双击 / 复制 / 安装；
+2. 不要为了绕过限制连续换工具（Inno→NSIS→MSI→自研）反复烧时间；
+3. 需要写系统目录、注册表、计划任务的操作，直接请用户确认后手动做。
+
 ## 6. 细节入口
 
 **新会话 / 换工作区后，先读 `_docs/HANDOFF.md`**（一页看懂现状、未验证项、下一步、已知坑）。
@@ -100,9 +117,13 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
   6. 发布脚本 `packaging/make_release.py`（ZIP + sha256 + latest.json）；
   7. 验证：新增 28+6 个 L2/冒烟测试全绿，T4/T6 回归全绿。**L3 真机待验收**；
      详情 `_docs/changes/2026-11-28-GitHub自动更新接入.md`。
-  8. **v7.6 已发布**：Release 含 `update_v7.6.zip`（116.9 MB）+ `WwxAutoSchedule_Setup_v7.6.exe`
-     （105.1 MB）；客户端实测 116.9 MB / 180 s / SHA-256 通过；
+  8. **v7.6 已发布**：Release 含 `update_v7.6.zip`（116.9 MB）、
+     `WwxAutoSchedule_Setup_v7.6.exe`（**117.2 MB 自研离线安装器，用户真机安装成功**）、
+     `WwxAutoSchedule_WebSetup_v7.6.exe`（**335 KB 联网安装器**）；
+     客户端实测 116.9 MB / 180 s / SHA-256 通过；
      `.github/workflows/release.yml` 已就位（推 `v*` tag 自动构建发布）。
+  9. **安装器教训**：Inno/NSIS 在本工作区被环境拦截（见 5.1），改用
+     `packaging/installer/*.cs` 自研安装器（csc 编译 + 负载附加），源码与打包脚本已入库。
 - **下一任务（T6 阶段 2）**："仅渲染字体"覆盖层模式，先出方案再实现，用户逐步监督。
 - **未完成的小需求**：壁纸可视化配置器（独立工具，导出 `style.json`）。
 - **已知未修**：`swap_course_dialog.py` 缺 `QFrame/QWidget` import（点击"替换课程"会静默失败）；`_replace_in_list` 只替换首个同名课。

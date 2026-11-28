@@ -26,7 +26,8 @@
 - 代码已提交并推送（`1189108`，T5 + T6）
 - **v7.6 已发布**：`https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.6`
   - `update_v7.6.zip`（116.9 MB，SHA-256 `05b8fe19…`）
-  - `WwxAutoSchedule_Setup_v7.6.exe`（105.1 MB，Inno Setup，含防火墙规则）
+  - `WwxAutoSchedule_Setup_v7.6.exe`（**117.2 MB，自研安装器**；用户已在真机安装成功）
+  - `WwxAutoSchedule_WebSetup_v7.6.exe`（**335 KB，联网安装器**，安装时下最新版）
   - `latest.json` / `.sha256`
   - 客户端 `fetch_latest` 实测看到 7.6 + digest；24 线程分段下载实测通过（见 changes 第 12 节）
 - **Actions 自动发布**：`.github/workflows/release.yml`（打 `v*` tag 即构建并发布）
