@@ -158,3 +158,27 @@ Schedule7.5/Resource/wallpaper_styles/
      → power_scheduler 线程待命
      → 收到 ADMIN_STATUS(update_version) → updater 探测/断点下载/校验/等父进程退出/替换/重启
 ```
+
+## 8. T5 新增模块（GitHub 自动更新 + 安装器，2026-11-28）
+
+| 文件 | 职责 |
+|---|---|
+| `Schedule7.5/version.py` | **版本唯一真相**：`APP_VERSION` / `GITHUB_REPO` |
+| `Schedule7.5/utils/version_utils.py` | 版本解析/比较（支持 `v7.6`） |
+| `Schedule7.5/utils/net_tls.py` | HTTPS 信任层：Windows 证书库优先（兼容 Watt Toolkit / 学校 TLS 审计） |
+| `Schedule7.5/utils/time_sync.py` | 开机校时（明文 HTTP 判偏差 + w32tm + SYSTEM 计划任务） |
+| `Schedule7.5/update/github_source.py` | 查 latest、选 `update_v*.zip`、取 digest、302 签名地址 |
+| `Schedule7.5/update/github_download.py` | 24 路 Range 并发、.part 断点、SHA-256、取消 |
+| `Schedule7.5/update/github_updater.py` | 6h 调度、限流冷却、`download_only`、与局域网更新互斥 |
+| `Schedule7.5/update/updater.py` | T5 追加：`write_update_meta` / `install_local_package` / `get_free_space`（约 1,090 行） |
+| `packaging/make_release.py` | 打更新 ZIP + sha256 + latest.json |
+| `packaging/make_setup.py` | 编译离线安装器（stub + 附加负载） |
+| `packaging/make_web_setup.py` | 编译联网安装器（335 KB） |
+| `packaging/publish_release.py` | 创建 Release + 上传资产（token 来自 env 或 git 凭据） |
+| `packaging/installer/Installer.cs` | 离线安装器（WinForms，解压/快捷方式/卸载项） |
+| `packaging/installer/WebInstaller.cs` | 联网安装器（下载最新版再安装） |
+| `packaging/installer/Uninstaller.cs` | 卸载器（安装时写到 `{app}\uninstall.exe`） |
+| `packaging/Setup.iss` | Inno 脚本，**已弃用**（保留参考） |
+| `.github/workflows/release.yml` | Actions 自动构建发布（默认关闭，变量 `RELEASE_VIA_ACTIONS`） |
+
+> 发布流程见 `_docs/RELEASE.md`；客户端更新链路见 `_docs/HANDOFF.md` 第 3 节。

@@ -1,7 +1,8 @@
 # 打包构建（BUILD）
 
-> 实测日期：2026-11-27 ｜ 结论基于真机探测，不是推断。
+> 实测日期：2026-11-27（2026-11-28 更新安装器部分）｜ 结论基于真机探测，不是推断。
 > 目的：下次要打包时，读这一份就够，不必重新摸索。
+> **发版完整流程见 `_docs/RELEASE.md`，本文只讲工具链与命令。**
 
 ---
 
@@ -11,12 +12,16 @@
 |---|---|---|
 | Python | ✅ | 3.11.5 `C:\Users\Administrator\AppData\Local\Programs\Python\Python311\python.exe` |
 | PyQt5 | ✅ | 已装在同环境 site-packages |
-| **Nuitka** | ✅ | **4.1.3**（Python→C 转译 + 编译，就是 README 里说的那个库） |
+| **Nuitka** | ✅ | **4.1.3**（Python→C 转译 + 编译） |
 | C 编译器 | ✅ | Visual Studio **Community 2022**（含 VC++ 工具链，vswhere 可检出） |
-| **Inno Setup** | ❌ **未安装** | 只有安装器 `packaging/innosetup-6.7.3.exe`，`Program Files` 下无 `ISCC.exe` |
+| **csc（.NET Framework 4.8）** | ✅ | `C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`，用于编译自研安装器 |
+| **Inno Setup** | ⛔ **已弃用** | 装了但生成物在本机/部分 Windows 上装不上（Error 5）；不要再用 |
+| **NSIS** | ⛔ **已弃用** | 同上，进程退出 0 但什么都没装 |
 | D 盘 | ✅ 存在 | 可用于 ASCII 构建路径 |
 
-注意：README 里的 "SetUp.exe" 实际指 **Inno Setup 编译器 ISCC.exe**，命令行用法 `ISCC.exe /Qp Setup.iss`，不需要图形界面。
+> 2026-11-28 起，安装包由 **自研 C# 安装器** 生成：
+> `packaging/installer/Installer.cs`（离线）、`WebInstaller.cs`（联网）、`Uninstaller.cs`（卸载），
+> 编译脚本 `packaging/make_setup.py` / `make_web_setup.py`。详见 `_docs/RELEASE.md` 第 4 节。
 
 ---
 
@@ -143,3 +148,30 @@ D:\InnoSetup6\ISCC.exe /Qp packaging\Setup.iss
    装了自签根证书的环境也能用。打包后仍要看一眼日志有没有 `SSLError`。
 5. **版本号（T5 新增）**：发布前改 `Schedule7.5/version.py` 的 `APP_VERSION` 和
    `GITHUB_REPO`；`packaging/make_release.py` 会校验版本号与 `--version` 一致。
+
+---
+
+## 七、安装包（2026-11-28 起：自研，替代 Inno）
+
+```powershell
+# 离线安装包（117 MB，stub + 尾部附加 update zip）
+python packaging\make_setup.py --payload dist\update_v7.6.zip --version 7.6 ^
+  --out dist\WwxAutoSchedule_Setup_v7.6.exe --icon Schedule7.5\icon.ico
+
+# 联网安装包（335 KB，安装时下载最新版）
+python packaging\make_web_setup.py --version 7.6 ^
+  --out dist\WwxAutoSchedule_WebSetup_v7.6.exe --icon Schedule7.5\icon.ico
+```
+
+- 编译用 .NET Framework 的 `csc.exe`（脚本里写死路径，Win10/11 自带）；
+- 安装器会写 `Program Files\WwxAutoSchedule`、开始菜单/桌面快捷方式、HKLM 卸载项；
+- **安装/卸载必须在正常用户双击（或管理员）上下文验证**；
+  本工作区命令行启动的进程会被降权，装不了 Program Files（见 `AGENTS.md` 5.1）。
+
+---
+
+## 八、构建目录清理
+
+- `Schedule7.5/build_nuitka/` 约 **521 MB**，是构建缓存 + 产物，**不入库，发完可删**；
+- `dist/` 是发布物（更新包/安装包），**不入库**，按需保留；
+- 临时探针/测试产物统一用 `_tmp_` 前缀，`.gitignore` 已忽略，可整批删除。

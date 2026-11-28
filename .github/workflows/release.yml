@@ -3,10 +3,13 @@ name: release
 # 打一个 v* 标签（例如 v7.7）→ 自动在 Windows 上编译、生成更新包和安装包、发布 Release。
 # 客户端下次检查更新时就能看到它（update_v<版本>.zip + latest.json）。
 #
+# ⚠️ 默认不跑：需要在仓库 Settings → Secrets and variables → Actions → Variables
+#    新建 RELEASE_VIA_ACTIONS=true 才会触发。日常发版推荐本机
+#    `packaging/publish_release.py`（见 _docs/RELEASE.md）。
+#
 # 前置约定：
 #   1. Schedule7.5/version.py 的 APP_VERSION 必须等于标签（去掉 v），否则打包脚本会直接失败；
-#   2. 仓库 Settings → Actions → General 允许 Actions 运行；工作流只需要默认的 GITHUB_TOKEN；
-#   3. 公开仓库的标准 runner 不计费；私有仓库会消耗 Actions 配额。
+#   2. 公开仓库的标准 runner 不计费；私有仓库会消耗 Actions 配额。
 
 on:
   push:
@@ -18,6 +21,9 @@ permissions:
 
 jobs:
   build-release:
+    # 默认关闭：只有仓库 Variables 里显式设置 RELEASE_VIA_ACTIONS=true 时才自动构建。
+    # 这样可以安全地"本机 publish_release.py 发布"而不触发重复 CI。
+    if: vars.RELEASE_VIA_ACTIONS == 'true'
     runs-on: windows-latest
     timeout-minutes: 120
 

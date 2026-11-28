@@ -7,7 +7,7 @@
 
 面向中学班级的 Windows 桌面课表工具。Python 3.11 + PyQt5，约 **18,800 行 / 57 个 py**。
 功能：双模课表（竖版/横条）、四风格壁纸引擎、电源调度、单双周、换课调课、局域网通信、管理员远程管控、全量 ZIP 自动升级、意见反馈。
-当前版本 **v7.5**（T4 网络重写已合并，待真机验收）。代码是唯一真相，README 与 PPT 部分内容停留在旧版本。
+当前版本 **v7.6**（已发布到 GitHub Releases，自动更新链路已打通；T4/T6 待真机规模化验收）。代码是唯一真相，README 与 PPT 部分内容停留在旧版本。
 
 ## 2. 目录
 
@@ -15,7 +15,7 @@
 |---|---|---|
 | `Schedule7.5/` | 主程序源码，**唯一该改代码的地方** | ✅ |
 | `_docs/` | 项目地图、工作流、决策、待办、设计文档 | ✅ |
-| `packaging/` | Inno Setup 打包脚本与前置条件文档 | ✅ |
+| `packaging/` | 安装器源码（C#）、Nuitka/发布脚本、Inno 遗留文件 | ✅ |
 | `tests/` | L2 自动化测试（网络 / 更新 / UI 冒烟）+ 手工测试脚本 | ✅ |
 | `sandbox/` | 与项目无关的 HTML 小游戏 | ❌ |
 | `archive/` | 历史版本与旧素材，**只读** | ❌ |
@@ -29,6 +29,7 @@
 cd Schedule7.5 && python main.py          # 需要 PyQt5
 ```
 - 打包：Nuitka standalone，**必须全英文路径**（中文路径必失败）。命令见 `README.md` 第 11 节。
+- **发版完整流程见 `_docs/RELEASE.md`**（构建 → 三种安装包 → 上传 → 验证 → 回滚）。
 - 用户数据：`%APPDATA%\WwxAutoSchedule\`（config.json / logs / update / messages.db）
 - 运行期诊断入口：`%APPDATA%\WwxAutoSchedule\logs\app.log`（实时落盘）
 
@@ -82,6 +83,7 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
 | `_docs/design/` | 网络模块相关设计与历史说明 |
 | `_docs/changes/` | 历次修复的根因、设计、验证与未验证点（**复查时先读这里，别重读源码**） |
 | `_docs/BUILD.md` | 打包工具链现状、沙箱限制、Nuitka 与 Inno Setup 的确切命令 |
+| `_docs/RELEASE.md` | **发版操作手册**：版本号、构建、三种安装包、发布、验证、回滚、故障表 |
 
 ## 7. 当前状态
 
@@ -124,7 +126,8 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
      `.github/workflows/release.yml` 已就位（推 `v*` tag 自动构建发布）。
   9. **安装器教训**：Inno/NSIS 在本工作区被环境拦截（见 5.1），改用
      `packaging/installer/*.cs` 自研安装器（csc 编译 + 负载附加），源码与打包脚本已入库。
-- **下一任务（T6 阶段 2）**："仅渲染字体"覆盖层模式，先出方案再实现，用户逐步监督。
+- **下一任务**：真机验证联网安装包 → 发 v7.7 验证自动更新全流程（见 `_docs/RELEASE.md`）；
+  T6 阶段 2（仅渲染字体）暂缓，等自动更新验收完再排。
 - **未完成的小需求**：壁纸可视化配置器（独立工具，导出 `style.json`）。
 - **已知未修**：`swap_course_dialog.py` 缺 `QFrame/QWidget` import（点击"替换课程"会静默失败）；`_replace_in_list` 只替换首个同名课。
 - **网络注意**：新旧版本混跑时实时聊天不通（12346 协议变更），更新通道兼容；

@@ -97,6 +97,27 @@
 | F10 | 本机双网卡（192.168.1.11 WiFi / 192.168.1.12 有线）可被 `ifaddr` 正确枚举 | `netinfo.get_interfaces()` |
 | F11 | GitHub 仅 `api.github.com` / `raw.githubusercontent.com` / PyPI 可达；`github.com` 与 codeload 不通 | 2026-11-27 实测（见选型文档第 0 节） |
 
+## 2026-11-28 · T5 GitHub 自动更新与发布
+
+| # | 决策 | 理由 | 影响面 |
+|---|---|---|---|
+| D31 | 客户端更新**只走 GitHub 官方域名**，不用第三方镜像 | 用户明确决定；实测 API 资产接口可绕开常被墙的 `github.com` | `update/` |
+| D32 | 下载用 **API 资产接口 + 多路 Range 并发**，不用 `browser_download_url` | `github.com` 时常不通；单流被限速（34–300 KB/s，24 路约 1 MB/s） | `github_download.py` |
+| D33 | 更新交互 **`download_only`**：下载完下次启动装 | 一体机上课时不能重启；无人值守也没人点弹窗 | `github_updater.py` |
+| D34 | HTTPS 信任 **Windows 证书库**（`utils/net_tls.py`），不用 certifi-only | 学校 TLS 审计 / Watt Toolkit 会装自签根证书，certifi 必失败 | `net_tls.py` |
+| D35 | 安装器**自研 C#**（离线 117 MB + 联网 335 KB），Inno/NSIS 弃用 | 本机/部分 Windows 上第三方安装器被环境拦截（Error 5），自研可控 | `packaging/installer/` |
+| D36 | 发布以**本机 `publish_release.py` 为主**；Actions 需显式 `RELEASE_VIA_ACTIONS=true` | 可控、避免本机发布与 CI 重复构建 | `RELEASE.md`、workflow |
+| D37 | 版本号唯一真相 = `version.py` 的 `APP_VERSION`，启动写回 config | 旧版 config 默认 `0.0.0`，新装机器会每次开机重复下载 | `version.py`、`main.py` |
+
+## 已验证的事实（T5）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| F12 | v7.6 Release 资产齐全（更新包/离线包/联网包/latest.json/sha256） | GitHub API 查询 |
+| F13 | 客户端链路真机实测：116.9 MB / 180.5 s / 663 KB/s / SHA-256 通过 | `tests/probe_github_download.py` |
+| F14 | 打包后的 exe 能查到最新版并判定"已是最新" | 免安装版实跑日志 |
+| F15 | 自研离线安装器在真机安装成功（用户验证） | 桌面安装测试 |
+
 ---
 
 ## 模板

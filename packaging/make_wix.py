@@ -1,7 +1,11 @@
 """
 packaging/make_wix.py - 用 WiX 生成 MSI 安装包源码（.wxs）
 
-为什么改用 MSI：
+⛔ 未采用（2026-11-28）：WiX v7 要求接受 OSMF EULA，MSI 路线未继续验证。
+   实际使用自研 C# 安装器：packaging/installer/*.cs + make_setup.py / make_web_setup.py。
+   本文件仅保留为探索记录。
+
+为什么曾考虑 MSI：
     Inno Setup 在这台机器上（以及部分被安全软件/策略改过的 Windows）会在
     "创建目录/写文件"时被拒绝（Error 5），连 SYSTEM 计划任务里跑也一样。
     MSI 的文件操作由 Windows Installer 服务（SYSTEM）执行，绕开这类限制。
