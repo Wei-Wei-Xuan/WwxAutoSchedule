@@ -137,3 +137,9 @@ D:\InnoSetup6\ISCC.exe /Qp packaging\Setup.iss
    打包后必须真机验证一次更新流程，确认 `%APPDATA%\...\update\updater.log` 有内容。
 3. **端口未变**：12345/UDP、12346/TCP（现在是 HTTP）、12347/TCP。
    如安装包含防火墙规则，按这三个端口放行即可。
+4. **HTTPS 信任（T5 新增）**：GitHub 自动更新走 `utils/net_tls.py`，
+   **用 Windows 系统证书库**（`ssl.create_default_context` + `load_default_certs`），
+   不再依赖 certifi 的 `cacert.pem`。这样在学校 TLS 审计 / Watt Toolkit 等
+   装了自签根证书的环境也能用。打包后仍要看一眼日志有没有 `SSLError`。
+5. **版本号（T5 新增）**：发布前改 `Schedule7.5/version.py` 的 `APP_VERSION` 和
+   `GITHUB_REPO`；`packaging/make_release.py` 会校验版本号与 `--version` 一致。

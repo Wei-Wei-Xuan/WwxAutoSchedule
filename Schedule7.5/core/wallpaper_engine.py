@@ -8,11 +8,11 @@ import random
 import glob
 import shutil
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 from PyQt5.QtGui import (
     QFontDatabase, QPixmap, QPainter, QColor, QPen, QBrush,
-    QFont, QLinearGradient, QPainterPath
+    QFont
 )
 from PyQt5.QtCore import QRectF, Qt
 
@@ -22,6 +22,20 @@ from hardware.system_utils import set_wallpaper, get_current_wallpaper_path
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# 内置壁纸的统一设计高度。style.json 里的 size / glow_width / border_width
+# 都是按这个高度调的；其它分辨率的图片按高度等比换算，保证文字占比一致。
+BASE_IMAGE_HEIGHT = 1600.0
+
+
+def compute_font_point_size(base_size: int, line_count: int, image_height: int) -> int:
+    """把 style.json 的设计字号换算到当前背景图的实际高度。"""
+    size = base_size
+    if line_count > 1:
+        size = max(120, base_size - (line_count - 1) * 40)
+    scale = max(0.2, float(image_height) / BASE_IMAGE_HEIGHT)
+    return max(12, int(round(size * scale)))
+
 
 
 class WallpaperEngine:
@@ -69,39 +83,53 @@ class WallpaperEngine:
         return "SimSun"
 
     def _load_all_styles(self) -> Dict[str, Dict]:
-        styles_dir = get_resource_path("Resource/wallpaper_styles")
-        if not os.path.exists(styles_dir):
-            logger.warning(f"壁纸风格目录不存在: {styles_dir}")
-            return {}
+        """
+        同时扫描两处风格目录：
+          1. %APPDATA%\\WwxAutoSchedule\\wallpaper_styles   （用户导入，优先）
+          2. Resource\\wallpaper_styles                     （程序内置）
+        同名风格以用户目录为准——这样用户可以把内置风格整个替换掉。
+        """
+        base_dirs = [
+            get_data_path("wallpaper_styles", see_and_create=False),
+            get_resource_path("Resource/wallpaper_styles"),
+        ]
 
-        result = {}
-        for style_name in os.listdir(styles_dir):
-            style_path = os.path.join(styles_dir, style_name)
-            if not os.path.isdir(style_path):
+        result: Dict[str, Dict] = {}
+        for base_dir in base_dirs:
+            if not base_dir or not os.path.isdir(base_dir):
                 continue
-            json_path = os.path.join(style_path, "style.json")
-            if not os.path.exists(json_path):
-                logger.warning(f"风格 {style_name} 缺少 style.json，跳过")
-                continue
-            try:
-                import json
-                with open(json_path, 'r', encoding='utf-8') as f:
-                    config = json.load(f)
-                required = ["text_color", "glow_color", "glow_width", "border_color", "border_width", "size", "weight"]
-                if not all(k in config for k in required):
-                    logger.warning(f"风格 {style_name} 的 style.json 缺少必要字段，跳过")
+            for style_name in sorted(os.listdir(base_dir)):
+                if style_name in result:
                     continue
-                images = [f for f in os.listdir(style_path) if f.lower().endswith(('.jpg', '.png'))]
-                if not images:
-                    logger.warning(f"风格 {style_name} 没有图片文件，跳过")
+                style_path = os.path.join(base_dir, style_name)
+                if not os.path.isdir(style_path):
                     continue
-                images.sort()
-                config["image_files"] = images
-                config["path"] = style_path
-                result[style_name] = config
-                logger.info(f"加载风格: {style_name}，共 {len(images)} 张图片")
-            except Exception as e:
-                logger.error(f"加载风格 {style_name} 失败: {e}", exc_info=True)
+                json_path = os.path.join(style_path, "style.json")
+                if not os.path.exists(json_path):
+                    logger.warning(f"风格 {style_name} 缺少 style.json，跳过")
+                    continue
+                try:
+                    import json
+                    with open(json_path, 'r', encoding='utf-8') as f:
+                        config = json.load(f)
+                    required = ["text_color", "glow_color", "glow_width", "border_color", "border_width", "size", "weight"]
+                    if not all(k in config for k in required):
+                        logger.warning(f"风格 {style_name} 的 style.json 缺少必要字段，跳过")
+                        continue
+                    images = [
+                        f for f in os.listdir(style_path)
+                        if f.lower().endswith(('.jpg', '.jpeg', '.png', '.bmp', '.webp'))
+                    ]
+                    if not images:
+                        logger.warning(f"风格 {style_name} 没有图片文件，跳过")
+                        continue
+                    images.sort()
+                    config["image_files"] = images
+                    config["path"] = style_path
+                    result[style_name] = config
+                    logger.info(f"加载风格: {style_name}（{base_dir}），共 {len(images)} 张图片")
+                except Exception as e:
+                    logger.error(f"加载风格 {style_name} 失败: {e}", exc_info=True)
         return result
 
     def _load_state(self):
@@ -291,11 +319,11 @@ class WallpaperEngine:
             lines = text.split('\n')
             line_count = len(lines)
 
+            # 按背景图高度等比换算字号/发光/描边：不管壁纸是 720p 还是 4K，
+            # 文字占画面的比例都与 1600 高设计稿一致。
+            ui_scale = max(0.2, float(bg.height()) / BASE_IMAGE_HEIGHT)
             base_size = style.get("size", 280)
-            if line_count > 1:
-                size = max(120, base_size - (line_count - 1) * 40)
-            else:
-                size = base_size
+            size = compute_font_point_size(base_size, line_count, bg.height())
 
             weight_map = {"light": QFont.Thin, "medium": QFont.Normal, "bold": QFont.Black}
             weight = weight_map.get(style.get("weight", "bold"), QFont.Black)
@@ -307,18 +335,15 @@ class WallpaperEngine:
             total_text_height = line_height * line_count
 
             line_rects = []
-            max_line_width = 0
             for line in lines:
-                rect = metrics.boundingRect(line)
-                line_rects.append(rect)
-                if rect.width() > max_line_width:
-                    max_line_width = rect.width()
+                line_rects.append(metrics.boundingRect(line))
 
-            start_x = (bg.width() - max_line_width) / 2
             start_y = (bg.height() - total_text_height) / 2 + metrics.ascent()
 
             glow_color = style.get("glow_color")
-            glow_width = style.get("glow_width", 0)
+            glow_width = style.get("glow_width", 0) or 0
+            if glow_width > 0:
+                glow_width = max(1.0, glow_width * ui_scale)
 
             for idx, line in enumerate(lines):
                 rect = line_rects[idx]
@@ -330,8 +355,9 @@ class WallpaperEngine:
                     for i in range(1, 6):
                         alpha = max(20, 100 - i * 16)
                         glow_qcolor.setAlpha(alpha)
-                        painter.setPen(QPen(glow_qcolor, glow_width - i * 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                        offset = i * 3
+                        painter.setPen(QPen(glow_qcolor, max(0.5, glow_width - i * 2),
+                                            Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                        offset = i * 3 * ui_scale
                         painter.drawText(
                             QRectF(x + offset, y - metrics.ascent() + offset, rect.width(), rect.height()),
                             Qt.AlignLeft | Qt.AlignTop,
@@ -348,8 +374,9 @@ class WallpaperEngine:
                 )
 
                 border_color = style.get("border_color")
-                border_width = style.get("border_width", 0)
+                border_width = style.get("border_width", 0) or 0
                 if border_width > 0 and border_color:
+                    border_width = max(1.0, border_width * ui_scale)
                     painter.setPen(QPen(QColor(border_color), border_width))
                     painter.setBrush(Qt.NoBrush)
                     painter.drawText(

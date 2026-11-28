@@ -40,8 +40,22 @@ from PyQt5.QtCore import QObject, pyqtSignal, QThread
 
 from utils.file_utils import FileUtils
 from utils.logger import get_logger
+from utils.version_utils import (
+    parse_version,  # noqa: F401  （对外仍从 update.updater 导出，兼容旧调用）
+    is_version_greater,  # noqa: F401
+    is_version_greater_or_equal,
+)
 
 logger = get_logger(__name__)
+
+# 对外仍然保持 `from update.updater import parse_version` 可用（旧调用/测试在用）
+__all__ = [
+    "Updater",
+    "UpdateWorker",
+    "parse_version",
+    "is_version_greater",
+    "is_version_greater_or_equal",
+]
 
 # ---- 下载参数 ----
 CHUNK_SIZE = 256 * 1024
@@ -63,31 +77,6 @@ class _DownloadCancelled(Exception):
 
 class _RangeNotSatisfiable(Exception):
     pass
-
-
-def parse_version(version_str: str) -> tuple:
-    if not version_str:
-        return (0, 0, 0)
-    parts = version_str.split('.')
-    result = []
-    for p in parts:
-        try:
-            result.append(int(p))
-        except ValueError:
-            import re
-            num_match = re.search(r'^(\d+)', p)
-            result.append(int(num_match.group(1)) if num_match else 0)
-    while len(result) < 3:
-        result.append(0)
-    return tuple(result[:3])
-
-
-def is_version_greater(version_a: str, version_b: str) -> bool:
-    return parse_version(version_a) > parse_version(version_b)
-
-
-def is_version_greater_or_equal(version_a: str, version_b: str) -> bool:
-    return parse_version(version_a) >= parse_version(version_b)
 
 
 def _human_size(num: float) -> str:
@@ -353,6 +342,43 @@ class Updater(QObject):
         except Exception as e:
             logger.warning(f"[启动自检] 清理残留失败：{e}")
 
+    # ================= GitHub 通道共用 =================
+    def write_update_meta(self, version: str, zip_name: str, sha256: str,
+                          size: int, source: str = "github") -> bool:
+        """
+        下载完成后写 meta.json。
+        之后**下次启动**时 check_for_updates_local() 会据此安装——
+        这就是 download_only 模式的落地点：不在上课时重启，下次开机自动装。
+        """
+        meta = {
+            "version": version,
+            "zip_name": zip_name,
+            "sha256": str(sha256).lower(),
+            "size": int(size or 0),
+            "source": source,
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        meta_path = os.path.join(self.UPDATE_DIR, "meta.json")
+        meta_tmp = meta_path + ".tmp"
+        try:
+            with open(meta_tmp, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(meta_tmp, meta_path)
+            logger.info(f"[更新] 已写待安装标记：{meta_path}（版本 {version}）")
+            return True
+        except Exception as e:
+            logger.error(f"[更新] 写 meta.json 失败：{e}", exc_info=True)
+            return False
+
+    def install_local_package(self, version: str, sha256: str, worker):
+        """
+        GitHub 通道下载完成后，复用现有安装流程（解压/备份/原子替换/重启）。
+        worker 需要提供 progress / status / complete 三个信号和 _cancel 属性。
+        """
+        self._do_update(version, None, sha256, worker)
+
     # ================= 主流程（工作线程） =================
     def _do_update(self, version: str, zip_url: Optional[str], sha256: str, worker,
                    expected_size: int = 0, alt_urls=None):
@@ -411,6 +437,13 @@ class Updater(QObject):
             worker.complete.emit(False, f"更新异常：{e}")
 
     # ---------- 磁盘 ----------
+    def get_free_space(self) -> int:
+        """返回更新目录所在磁盘的剩余空间（字节）；取不到返回 0。"""
+        try:
+            return shutil.disk_usage(self.UPDATE_DIR).free
+        except Exception:
+            return 0
+
     def _check_disk_space(self, payload_size: int):
         if payload_size <= 0:
             return

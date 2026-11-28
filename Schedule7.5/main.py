@@ -17,6 +17,7 @@ from utils.file_utils import FileUtils
 from utils.logger import init_logging, get_logger, info, error
 from hardware.system_utils import check_and_set_startup, get_current_wallpaper_path
 from core.schedule_manager import ScheduleManager
+from version import APP_VERSION
 
 # 启用 faulthandler，捕获底层崩溃（但会输出到 stderr，可考虑重定向）
 faulthandler.enable()
@@ -266,10 +267,38 @@ def setup_broadcast_listener(app):
         return None, None
 
 
+def sync_app_version_with_build():
+    """
+    版本号的唯一真相是 version.py 的 APP_VERSION。
+    旧版只靠 applied.json 回读，全新安装的机器永远是 0.0.0 → 接入 GitHub 更新后
+    会每次开机都判定"有新版本"，白下几十 MB。这里在启动时把常量写回 config
+    （局域网广播读的是 config.app_version）。
+    """
+    try:
+        from utils.version_utils import is_version_greater, parse_version
+        mgr = ConfigManager()
+        current = mgr.get_app_version()
+        # 已下载并安装完成后，清掉"待安装"标记（安装没成功时 pending > 当前版本，会保留）
+        pending = (mgr.get_github_update().get("pending_version") or "").strip()
+        if pending and parse_version(pending) <= parse_version(APP_VERSION):
+            mgr.set_github_update(pending_version="")
+        if parse_version(current) == parse_version(APP_VERSION):
+            return current
+        if is_version_greater(APP_VERSION, current):
+            mgr.set_app_version(APP_VERSION)
+            logger.info(f"[版本] 本地版本号 {current} → {APP_VERSION}（以程序常量为准）")
+            return APP_VERSION
+        logger.warning(f"[版本] 配置版本 {current} 高于程序常量 {APP_VERSION}，保留配置值（防止回退）")
+        return current
+    except Exception as e:
+        logger.warning(f"[版本] 同步版本号失败：{e}")
+        return None
+
+
 def main():
     # 初始化日志（放在最前面）
     init_logging()
-    logger.info("程序启动，版本 7.4")
+    logger.info(f"程序启动，版本 {APP_VERSION}")
     logger.info("=" * 60)
 
     # 上次更新是否真的生效：由更新脚本写 applied.json，新版本启动时读回。
@@ -281,6 +310,8 @@ def main():
             logger.info(f"[更新] 版本已更新为 {applied}")
     except Exception as e:
         logger.warning(f"[更新] 读取已应用版本失败：{e}")
+
+    sync_app_version_with_build()
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
@@ -382,6 +413,50 @@ def main():
         else:
             pass
 
+        # ----- GitHub 跨网自动更新（与局域网通道并存，互不替代）-----
+        try:
+            from update.updater import Updater as _Updater
+            from update.github_updater import GitHubUpdater
+
+            github_updater = GitHubUpdater(_Updater(), config_mgr)
+            github_updater.status.connect(lambda s: logger.info(f"[GitHub] {s}"))
+            github_updater.ready.connect(lambda v, m: logger.info(f"[GitHub] {m}（{v}）"))
+            github_updater.failed.connect(lambda m: logger.warning(f"[GitHub] {m}"))
+            github_updater.start_auto()
+            app._github_updater = github_updater
+            logger.info("[GitHub] 自动更新调度已启动")
+        except Exception as e:
+            logger.error(f"[GitHub] 初始化自动更新失败：{e}", exc_info=True)
+
+        # ----- 开机校时：时间不对（如 2022-01-01）会让所有 HTTPS 失败 -----
+        def _start_time_sync():
+            try:
+                from utils.time_sync import (
+                    TimeSyncWorker, is_admin, task_exists, install_boot_task,
+                )
+                worker = TimeSyncWorker(allow_uac=False)
+
+                def _on_time_sync_done(result):
+                    logger.info(f"[校时] 结果：{result}")
+                    try:
+                        cfg = config_mgr.get_github_update()
+                        if (cfg.get("auto_time_sync", True) and is_admin()
+                                and not task_exists()):
+                            r = install_boot_task()
+                            logger.info(f"[校时] 注册开机校时任务：{r}")
+                            if r.get("ok"):
+                                config_mgr.set_github_update(time_sync_task_installed=True)
+                    except Exception as e:
+                        logger.warning(f"[校时] 注册开机任务失败：{e}")
+
+                worker.done.connect(_on_time_sync_done)
+                worker.start()
+                app._time_sync_worker = worker
+            except Exception as e:
+                logger.warning(f"[校时] 启动失败：{e}")
+
+        QTimer.singleShot(3000, _start_time_sync)
+
         # ----- aboutToQuit 综合清理（带超时保护） -----
         def about_to_quit_cleanup():
             logger.info("程序正在退出，开始清理资源...")
@@ -406,6 +481,13 @@ def main():
                 pass
             except Exception as e:
                 logger.error(f"停止网络失败：{e}", exc_info=True)
+
+            # 停止 GitHub 自动更新调度（正在下载的线程最多等 1.5 秒）
+            try:
+                if getattr(app, "_github_updater", None):
+                    app._github_updater.stop()
+            except Exception as e:
+                logger.error(f"[GitHub] 停止自动更新失败：{e}", exc_info=True)
 
             logger.info("清理完成")
         app.aboutToQuit.connect(about_to_quit_cleanup)

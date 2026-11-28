@@ -8,7 +8,6 @@ ui/settings.py
 """
 import os
 import json
-import webbrowser
 from datetime import datetime, timedelta
 from typing import Dict, Any
 
@@ -29,6 +28,7 @@ from core.config_manager import ConfigManager
 from utils.file_utils import get_data_path, safe_read_json, safe_write_json
 from core.schedule_manager import ScheduleManager
 from utils.logger import get_logger
+from version import APP_VERSION
 
 logger = get_logger(__name__)
 
@@ -44,7 +44,12 @@ class SettingsWindow(QDialog, BaseWindow):
         self.logger = logger
 
         self.setModal(False)
-        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint)
+        # 独立顶层窗口：不能带 parent，否则会被主窗口"属主"关系绑住。
+        # 主窗口本身是置顶的，工具窗口也置顶才能稳定浮在它上面。
+        self.setWindowFlags(
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint |
+            Qt.WindowStaysOnTopHint
+        )
 
         self._init_module()
         # 45 秒无操作自动关闭：误触后不会一直挡住主界面。
@@ -152,28 +157,32 @@ class SettingsWindow(QDialog, BaseWindow):
         self.theme_btn.clicked.connect(self._open_theme_preferences)
         self.buttons_layout.addWidget(self.theme_btn, 1, 1)
 
-        # 行2: 倒计时工具 和 计算器
+        # 行2: 壁纸管理 和 倒计时
+        self.wallpaper_btn = QPushButton("🖼️ 壁纸管理")
+        self.wallpaper_btn.clicked.connect(self._open_wallpaper_manager)
+        self.buttons_layout.addWidget(self.wallpaper_btn, 2, 0)
+
         self.reserve_btn3 = QPushButton("⏳ 倒计时工具")
         self.reserve_btn3.clicked.connect(self._reserve_func3)
-        self.buttons_layout.addWidget(self.reserve_btn3, 2, 0)
+        self.buttons_layout.addWidget(self.reserve_btn3, 2, 1)
 
+        # 行3: 简易计算器 和 自动开关机
         self.reserve_btn4 = QPushButton("🧮 简易计算器")
         self.reserve_btn4.clicked.connect(self._reserve_func4)
-        self.buttons_layout.addWidget(self.reserve_btn4, 2, 1)
+        self.buttons_layout.addWidget(self.reserve_btn4, 3, 0)
 
-        # 行3: 自动开关机 和 切换窗口模式
         self.power_btn = QPushButton("⚙ 自动开关机")
         self.power_btn.clicked.connect(self._open_power_schedule)
-        self.buttons_layout.addWidget(self.power_btn, 3, 0)
+        self.buttons_layout.addWidget(self.power_btn, 3, 1)
 
-        self.mode_btn = QPushButton("🔄 切换窗口模式（竖版/横条）")
+        # 行4: 切换窗口模式 和 意见反馈
+        self.mode_btn = QPushButton("🔄 切换窗口模式")
         self.mode_btn.clicked.connect(self._toggle_window_mode)
-        self.buttons_layout.addWidget(self.mode_btn, 3, 1)
+        self.buttons_layout.addWidget(self.mode_btn, 4, 0)
 
-        # 行4: 意见反馈（占两列）【7.0 新增】
         self.feedback_btn = QPushButton("💬 意见反馈")
         self.feedback_btn.clicked.connect(self._open_feedback)
-        self.buttons_layout.addWidget(self.feedback_btn, 4, 0, 1, 2)
+        self.buttons_layout.addWidget(self.feedback_btn, 4, 1)
         # 初始更新样式
         self._update_feedback_button_style()
 
@@ -209,23 +218,52 @@ class SettingsWindow(QDialog, BaseWindow):
     # ================= 功能按钮 =================
     def _show_author_window(self):
         try:
-            html_path = self._get_resource_path('about.html')
-            if os.path.exists(html_path):
-                webbrowser.open(html_path)
             author_win = QDialog(self)
             author_win.setWindowTitle("作者信息")
             author_win.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
-            author_win.setMinimumSize(200, 150)
+            author_win.setMinimumSize(360, 340)
             author_win.setStyleSheet(self.theme_manager.get_am_pm_btn_style())
 
             layout = QVBoxLayout(author_win)
             layout.setContentsMargins(20, 20, 20, 20)
-            layout.setSpacing(15)
+            layout.setSpacing(10)
 
-            label = QLabel("开发作者：2025届 高二3班 魏苇轩\n版本号：7.5")
+            label = QLabel(f"开发作者：2025届 高二3班 魏苇轩\n版本号：{APP_VERSION}")
             label.setAlignment(Qt.AlignCenter)
             label.setStyleSheet(self.theme_manager.get_normal_btn_style())
             layout.addWidget(label)
+
+            cfg = ConfigManager().get_github_update()
+            pending = (cfg.get("pending_version") or "").strip()
+            if pending:
+                status_text = f"更新状态：v{pending} 已下载，重启后自动安装"
+            elif cfg.get("enabled", True):
+                status_text = f"自动检查：已开启（每 {cfg.get('interval_hours', 6)} 小时）"
+            else:
+                status_text = "自动检查：已关闭"
+            status_label = QLabel(status_text)
+            status_label.setAlignment(Qt.AlignCenter)
+            status_label.setWordWrap(True)
+            layout.addWidget(status_label)
+
+            chk = QCheckBox("自动检查 GitHub 更新")
+            chk.setChecked(bool(cfg.get("enabled", True)))
+            chk.stateChanged.connect(
+                lambda state: ConfigManager().set_github_update(enabled=bool(state))
+            )
+            layout.addWidget(chk)
+
+            check_btn = QPushButton("检查更新")
+            check_btn.clicked.connect(lambda: self._manual_check_update(check_btn))
+            layout.addWidget(check_btn)
+
+            time_btn = QPushButton("同步系统时间")
+            time_btn.clicked.connect(lambda: self._manual_time_sync(time_btn))
+            layout.addWidget(time_btn)
+
+            task_btn = QPushButton("开机自动校时（需管理员）")
+            task_btn.clicked.connect(lambda: self._install_time_task(task_btn))
+            layout.addWidget(task_btn)
 
             close_btn = QPushButton("关闭")
             close_btn.clicked.connect(author_win.close)
@@ -236,12 +274,108 @@ class SettingsWindow(QDialog, BaseWindow):
         except Exception as e:
             logger.error(f"显示作者窗口失败: {e}", exc_info=True)
 
+    # ---------- 手动检查更新 ----------
+    def _manual_check_update(self, button):
+        app = QApplication.instance()
+        gu = getattr(app, "_github_updater", None) if app else None
+        if gu is None:
+            QMessageBox.information(self, "检查更新", "自动更新模块未初始化，请查看日志。")
+            return
+        button.setEnabled(False)
+        button.setText("检查中…")
+
+        def on_finished(found, message):
+            try:
+                button.setEnabled(True)
+                button.setText("检查更新")
+            except Exception:
+                pass
+            try:
+                gu.check_finished.disconnect(on_finished)
+            except Exception:
+                pass
+            QMessageBox.information(self, "检查更新", message or "检查完成")
+
+        gu.check_finished.connect(on_finished)
+        if not gu.check_now(manual=True):
+            # 已经开始/被拒绝时 check_now 会自己发信号；这里兜底恢复按钮
+            pass
+
+    # ---------- 手动校时 ----------
+    def _manual_time_sync(self, button):
+        from utils.time_sync import TimeSyncWorker
+        if TimeSyncWorker is None:
+            QMessageBox.information(self, "同步系统时间", "该功能只在 Windows 上可用。")
+            return
+        button.setEnabled(False)
+        button.setText("同步中…")
+        worker = TimeSyncWorker(allow_uac=True)
+
+        def on_done(result):
+            try:
+                button.setEnabled(True)
+                button.setText("同步系统时间")
+            except Exception:
+                pass
+            ok = bool(result.get("ok"))
+            text = "时间已校准" if ok else f"校时失败：{result.get('reason', '未知原因')}"
+            detail = result.get("detail") or ""
+            if detail:
+                text += f"\n\n{detail}"
+            QMessageBox.information(None, "同步系统时间", text)
+
+        worker.done.connect(on_done)
+        worker.start()
+        self._time_worker = worker   # 持有引用，避免 QThread 被回收
+
+    # ---------- 注册开机校时任务 ----------
+    def _install_time_task(self, button):
+        from utils.time_sync import TaskInstallWorker
+        if TaskInstallWorker is None:
+            QMessageBox.information(self, "开机自动校时", "该功能只在 Windows 上可用。")
+            return
+        button.setEnabled(False)
+        button.setText("注册中…")
+        worker = TaskInstallWorker()
+
+        def on_done(result):
+            try:
+                button.setEnabled(True)
+                button.setText("开机自动校时（需管理员）")
+            except Exception:
+                pass
+            ok = bool(result.get("ok"))
+            QMessageBox.information(
+                None, "开机自动校时",
+                ("已注册：登录后 20 秒以 SYSTEM 身份校时。" if ok else "注册失败：")
+                + ("\n\n" + str(result.get("detail", "")) if result.get("detail") else "")
+            )
+
+        worker.done.connect(on_done)
+        worker.start()
+        self._task_worker = worker
+
     def _open_theme_preferences(self):
         try:
-            win = ThemePreferencesWindow(self)
-            win.exec_()
+            from ui.window_registry import open_tool_window
+            open_tool_window(
+                "theme",
+                lambda: ThemePreferencesWindow(parent=None, main_window=self.tkRun),
+                owner=self,
+                offset=30,
+            )
+            logger.info("打开外观设置窗口")
         except Exception as e:
             logger.error(f"打开外观设置失败: {e}", exc_info=True)
+
+    def _open_wallpaper_manager(self):
+        try:
+            from ui.wallpaper_import_window import open_wallpaper_window
+            open_wallpaper_window(self.tkRun, owner=self)
+            logger.info("打开壁纸管理窗口")
+        except Exception as e:
+            logger.error(f"打开壁纸管理失败: {e}", exc_info=True)
+            QMessageBox.critical(self, "错误", f"打开壁纸管理失败：{e}")
 
     def _reserve_func1(self):
         try:
@@ -382,10 +516,38 @@ class SettingsWindow(QDialog, BaseWindow):
                 }
             """)
 
+    def showEvent(self, event):
+        # 窗口复用（再次点击"设置"）时，重新开始空闲倒计时与未读检查
+        super().showEvent(event)
+        try:
+            if hasattr(self, '_idle_autoclose') and self._idle_autoclose is not None:
+                self._idle_autoclose.start()
+            if hasattr(self, '_unread_check_timer') and self._unread_check_timer is not None:
+                self._unread_check_timer.start(10000)
+        except Exception:
+            pass
+
     def closeEvent(self, event):
         if hasattr(self, '_unread_check_timer'):
             self._unread_check_timer.stop()
+        if hasattr(self, '_idle_autoclose') and self._idle_autoclose is not None:
+            self._idle_autoclose.stop()
         event.accept()
+
+
+def open_settings_window(main_window):
+    """从主窗口/横条窗口打开设置窗口：独立、非模态、同 key 只保留一个。"""
+    from ui.window_registry import open_tool_window
+
+    def _create():
+        window = SettingsWindow(main_window, None)
+        try:
+            window.request_close_app.connect(main_window._close_app)
+        except Exception:
+            pass
+        return window
+
+    return open_tool_window("settings", _create, owner=main_window, offset=18)
 
 
 # ================= 屏保设置窗口（保持不变，增加日志） =================

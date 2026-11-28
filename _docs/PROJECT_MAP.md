@@ -37,7 +37,7 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | 项 | 值 |
 |---|---|
 | 当前版本 | v7.5（正式发布） |
-| Schedule7.5 代码量 | **17,633 行 / 54 个 py**（2026-11-27 重写网络模块后实测，含 `__init__.py`） |
+| Schedule7.5 代码量 | **18,820 行 / 57 个 py**（2026-11-27 T6 壁纸导入阶段 1 后实测，含 `__init__.py`） |
 | 全工作区 py | 27,119 行 / 54 文件（含 5.8 旧版与网络测试版；该行未随 T4 重算） |
 | 仓库规模 | 165 个跟踪文件，约 160 MB（212 MB 的旧 exe 存于 `archive/v5.8/` 但未入库） |
 | 基线标签 | `v7.5-baseline`（重构前）、`net-rewrite-base`（T4 网络重写前） |
@@ -57,7 +57,8 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | 文件 | 行 | 职责 |
 |---|---|---|
 | `config_manager.py` | 392 | config.json 读写/迁移、主题、壁纸状态、版本号、manual_admin |
-| `wallpaper_engine.py` | 396 | 壁纸渲染与轮换（**壁纸配置器的口径来源**） |
+| `wallpaper_engine.py` | 423 | 壁纸渲染与轮换；字号按背景高度换算；读 AppData + Resource 风格 |
+| `wallpaper_manager.py` | 414 | 用户壁纸导入、目标分辨率裁切、清单与去重（2026-11-27 新增） |
 | `schedule_manager.py` | 261 | 单双周、当前/下一节、放学判定 |
 | `power_scheduler.py` | 232 | 电源调度后台线程 |
 | `weather.py` | 117 | Open-Meteo 天气 |
@@ -67,18 +68,20 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | 文件 | 行 | 职责 |
 |---|---|---|
 | `schedule_creator.py` | 1104 | 课表录入（最大文件） |
-| `main_window.py` | 1031 | 竖版主窗口 |
+| `main_window.py` | 1111 | 竖版主窗口 |
 | `admin_window.py` | 1019 | 管理员窗口 |
 | `welcome_wizard.py` | 913 | 7 步欢迎向导 |
 | `theme_manager.py` | 908 | 主题 + 字体 + QSS |
-| `theme_preferences_window.py` | 844 | 外观设置（**壁纸设置入口**） |
-| `topbar/topbar_window.py` | 823 | 横条模式（❌ README 写作 `ui/topbar_window.py`） |
+| `topbar/topbar_window.py` | 896 | 横条模式（❌ README 写作 `ui/topbar_window.py`） |
+| `theme_preferences_window.py` | 806 | 外观设置；自定义壁纸入口转到壁纸管理窗口 |
+| `settings.py` | 590 | 设置总入口；工具窗口统一非模态打开 |
+| `wallpaper_import_window.py` | 563 | 壁纸管理窗口：拖拽/选择/列表/删除/应用（2026-11-27 新增） |
 | `feedback_window.py` | 718 | 意见反馈 |
 | `power_schedule_window.py` | 587 | 开关机可视化 |
-| `settings.py` | 512 | 设置总入口 |
 | `countdown.py` | 355 | 倒计时 |
 | `shutdown_dialog.py` | 191 | 关机确认 |
 | `base_window.py` | 177 | 无边框窗口基类（所有 UI 的公共基座） |
+| `window_registry.py` | 116 | 工具窗口非模态/单例/定位（2026-11-27 新增） |
 | `dialogs/swap_course_dialog.py` | 210 | 换课 |
 | `dialogs/swap_with_day_dialog.py` | 183 | ⚠️ README 未列，**无 `.pyc`，疑似未接入** |
 | `dialogs/tomorrow_schedule_dialog.py` | 131 | 明日课表 |

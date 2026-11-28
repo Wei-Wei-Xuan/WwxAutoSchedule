@@ -1,16 +1,17 @@
 # 交接单（HANDOFF）
 
 > **新会话、新工作区、新机器——先读这一页。**
-> 最后更新：2026-11-27 ｜ 状态：**T4 局域网通信重写已完成（L1/L2 通过，L3 待真机）**
+> 最后更新：2026-11-27 ｜ 状态：**T6 壁纸导入阶段 1 已完成（L1/L2 通过，L3 待真机）**；T6 阶段 2"仅渲染字体"待做
 
 ---
 
 ## 1. 一句话现状
 
-项目 **v7.5**（Python 3.11 + PyQt5，约 **17,600 行 / 54 个 py**）。
-刚完成 **T4：局域网通信模块整体重写**——TCP 自定义帧换成 HTTP，更新链路重做，
-L2 自动化测试 **39 + 4 + 3 个冒烟** 全部通过。
-**下一步是 T5（自动更新模块进一步优化：增量/断点）。**
+项目 **v7.5**（Python 3.11 + PyQt5，约 **18,800 行 / 57 个 py**）。
+刚完成 **T6 阶段 1：壁纸导入模块 + 工具窗口独立化**——新增壁纸管理窗口、
+按屏幕分辨率自动裁切、文字字号随背景高度等比换算；设置/外观/壁纸窗口全部改为
+独立非模态顶层窗口。L2 自动化测试全部通过。
+**下一步是 T6 阶段 2："仅渲染字体"覆盖层模式（用户要逐步监督）。**
 
 ---
 
@@ -25,9 +26,11 @@ L2 自动化测试 **39 + 4 + 3 个冒烟** 全部通过。
 | `784e938` | "仅当天"换课修复；换课/设置窗口空闲自动关闭 |
 | `61662d7` / `83755d1` / `6c76b6f` | 文档同步、HANDOFF、打包结论 |
 | （本次） | **T4 网络重写**：HTTP 传输 + 持久化发件箱 + 断点续传 + 更新链路修复 |
+| （本次，未提交） | **T6 阶段 1**：壁纸导入窗口 + 分辨率归一 + 字号等比缩放 + 工具窗口非模态 |
 
 T4 细节见 **`_docs/changes/2026-11-27-局域网通信重写.md`**，
 选型见 **`_docs/design/T4-调研-局域网选型.md`**。
+T6 阶段 1 见 **`_docs/changes/2026-11-27-壁纸导入与窗口独立.md`**。
 
 ---
 
@@ -84,6 +87,14 @@ network/network_manager.py  装配；ensure_file_server() / get_file_url(peer_ip
 1. "仅更换当天"立即生效、次日恢复。
 2. 换课弹窗 15s / 设置窗口 45s 自动关闭；打开课表编辑器不被关。
 
+### T6 壁纸导入（阶段 1）
+1. 设置窗口开着时主窗口仍可点击、可调课；两层窗口互不阻挡。
+2. 拖拽单张/多张/整个文件夹；中文名；手机竖拍照片方向。
+3. 保存并应用后立即换壁纸，下一节课自动轮播下一张。
+4. 删除壁纸后不再出现。
+5. 1366×768 / 1080p / 2K / 4K 下文字占比一致。
+6. 打包后 AppData 用户壁纸与 Resource 内置风格都能读到。
+
 ---
 
 ## 5. 已知坑（别重复踩）
@@ -92,15 +103,20 @@ network/network_manager.py  装配；ensure_file_server() / get_file_url(peer_ip
    （12347 + `/<zip>` 根路径），所以先让管理员推一版新客户端即可。
 2. `swap_course_dialog.py` 缺 `QFrame`/`QWidget` import（点"替换课程"静默失败）。
 3. `_replace_in_list` 只替换首个同名课（用户决定不修）。
-4. `SettingsWindow` 每次点击新建实例（用户决定不做单例）。
-5. `packaging/Setup.iss` 写死路径，换目录必须改。
-6. **Nuitka 必须 ASCII 路径**。
-7. `ui/dialogs/swap_with_day_dialog.py` 是死文件。
-8. **不要**在 `base_window` 里给所有窗口加自动关闭（D19）。
-9. `%APPDATA%\...\network\outbox.json` 是发件箱：排查"消息延迟"先看它。
-10. `update/applied.json` 是版本生效标记：**只有它出现才代表更新成功**，
+4. **工具窗口不要再传 parent**：设置/外观/壁纸管理统一走 `ui/window_registry.py`；
+   传了 parent 就会重新变成主窗口的属主窗口，主窗口点不动。
+5. **用户壁纸在 AppData**：`%APPDATA%\WwxAutoSchedule\wallpaper_styles\custom\`，
+   不在 `Resource/wallpaper_styles/`（安装目录更新会被整目录替换）。
+6. 壁纸 `style.json` 的 `size` 是**按 1600 高设计稿**写的，渲染时会按背景高度换算；
+   不要按某个固定分辨率去调字号。
+7. `packaging/Setup.iss` 写死路径，换目录必须改。
+8. **Nuitka 必须 ASCII 路径**。
+9. `ui/dialogs/swap_with_day_dialog.py` 是死文件。
+10. **不要**在 `base_window` 里给所有窗口加自动关闭（D19）。
+11. `%APPDATA%\...\network\outbox.json` 是发件箱：排查"消息延迟"先看它。
+12. `update/applied.json` 是版本生效标记：**只有它出现才代表更新成功**，
     别再在"下载完成"时就改 app_version。
-11. `ifaddr` 是**可选**依赖：没装时 `netinfo` 走 `/24` 启发式，功能不缺失但多网卡精度低。
+13. `ifaddr` 是**可选**依赖：没装时 `netinfo` 走 `/24` 启发式，功能不缺失但多网卡精度低。
 
 ---
 
@@ -126,6 +142,7 @@ python tests\test_updater_script.py
 python tests\smoke_network_manager.py
 python tests\e2e_two_nodes.py
 python tests\smoke_ui_offscreen.py
+python tests\test_wallpaper_manager.py
 ```
 
 ---

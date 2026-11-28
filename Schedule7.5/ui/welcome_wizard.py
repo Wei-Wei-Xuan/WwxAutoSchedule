@@ -765,9 +765,8 @@ class WelcomeWizard(QDialog, BaseWindow):
                 self.wp_text.setChecked(False)
                 self.wp_random.setChecked(False)
                 self.upload_btn.setEnabled(True)
-                styles_dir = get_resource_path("Resource/wallpaper_styles")
-                custom_dir = os.path.join(styles_dir, "custom")
-                if os.path.exists(custom_dir) and os.listdir(custom_dir):
+                from core.wallpaper_manager import WallpaperManager
+                if WallpaperManager().has_wallpapers():
                     self.custom_status.setText("✅ 已上传自定义图片")
                     self.custom_status.setStyleSheet("color: #27ae60; font-size: 11px;")
                 else:
@@ -786,33 +785,31 @@ class WelcomeWizard(QDialog, BaseWindow):
                 self,
                 "选择壁纸图片",
                 desktop_path,
-                "图片文件 (*.jpg *.png *.jpeg *.bmp)"
+                "图片文件 (*.jpg *.png *.jpeg *.bmp *.webp)"
             )
             if not file_path:
                 return
 
-            styles_dir = get_resource_path("Resource/wallpaper_styles")
-            custom_dir = os.path.join(styles_dir, "custom")
-            os.makedirs(custom_dir, exist_ok=True)
+            from core.wallpaper_manager import WallpaperManager
+            manager = WallpaperManager()
+            summary = manager.import_files(
+                [file_path],
+                style={
+                    "text_color": "#FFFFFF",
+                    "glow_color": "#00F5FF",
+                    "glow_width": 20,
+                    "border_color": "#FFFFFF",
+                    "border_width": 2,
+                    "size": 220,
+                    "weight": "bold",
+                },
+            )
+            if not summary["imported"]:
+                reason = "这张图片已经导入过了" if summary["duplicates"] else "图片处理失败，详见日志"
+                QMessageBox.warning(self, "未导入", reason)
+                return
 
-            ext = os.path.splitext(file_path)[1]
-            dest_path = os.path.join(custom_dir, f"bg_01{ext}")
-            shutil.copy2(file_path, dest_path)
-
-            style_config = {
-                "text_color": "#FFFFFF",
-                "glow_color": "#00F5FF",
-                "glow_width": 20,
-                "border_color": "#FFFFFF",
-                "border_width": 2,
-                "size": 220,
-                "weight": "bold"
-            }
-            json_path = os.path.join(custom_dir, "style.json")
-            with open(json_path, 'w', encoding='utf-8') as f:
-                json.dump(style_config, f, ensure_ascii=False, indent=4)
-
-            self.custom_status.setText("✅ 自定义图片已上传！")
+            self.custom_status.setText("✅ 自定义图片已上传（已自动适配屏幕分辨率）")
             self.custom_status.setStyleSheet("color: #27ae60; font-size: 11px;")
             logger.info(f"自定义壁纸已上传：{file_path}")
             QMessageBox.information(self, "成功", "自定义壁纸已上传！点击「下一步」完成配置。")

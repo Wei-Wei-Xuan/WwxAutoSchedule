@@ -4,27 +4,21 @@ ui/theme_preferences_window.py
 增加日志记录
 """
 import re
-import os
-import json
-import shutil
 from datetime import datetime
-from typing import Dict, List, Any
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QWidget, QComboBox, QSpinBox,
-    QScrollArea, QGridLayout, QLineEdit, QMessageBox, QColorDialog,
-    QFrame, QButtonGroup, QRadioButton, QGroupBox, QFormLayout, QFileDialog,
-    QCheckBox
+    QScrollArea, QGridLayout, QLineEdit, QMessageBox,
+    QFrame, QRadioButton, QGroupBox,
 )
-from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QPalette, QFont, QPixmap
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QFont, QPixmap
 
 from ui.base_window import BaseWindow
 from ui.theme_manager import ThemeManager
 from core.wallpaper_engine import WallpaperEngine
 from core.schedule_manager import ScheduleManager
-from utils.file_utils import get_resource_path, get_data_path
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,7 +28,8 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
     """外观设置窗口（主题管理 + 壁纸设置）"""
 
     def __init__(self, parent=None, main_window=None):
-        super().__init__(parent)
+        # 独立顶层窗口，避免被设置窗口的属主关系绑住
+        super().__init__(None)
         self.logger = logger
         self.theme_mgr = ThemeManager()
         self.all_themes = self.theme_mgr.get_all_themes()
@@ -44,8 +39,11 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         self.wallpaper_engine = WallpaperEngine()
 
         self.setWindowTitle("外观设置")
-        self.setModal(True)
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog | Qt.WindowMinMaxButtonsHint)
+        self.setModal(False)
+        self.setWindowFlags(
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint |
+            Qt.WindowStaysOnTopHint
+        )
         self.resize(1100, 850)
 
         self._init_ui()
@@ -255,7 +253,7 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         wallpaper_layout.addWidget(mode_group)
 
         upload_row = QHBoxLayout()
-        self.upload_custom_btn = QPushButton("📤 选择自定义图片")
+        self.upload_custom_btn = QPushButton("📤 打开壁纸管理器（导入 / 删除）")
         self.upload_custom_btn.clicked.connect(self._upload_custom_wallpaper)
         upload_row.addWidget(self.upload_custom_btn)
         upload_row.addStretch()
@@ -340,21 +338,20 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
     def _update_wallpaper_preview(self):
         try:
             if self.mode_custom.isChecked():
-                styles_dir = get_resource_path("Resource/wallpaper_styles")
-                custom_dir = os.path.join(styles_dir, "custom")
-                if os.path.exists(custom_dir):
-                    images = [f for f in os.listdir(custom_dir) if f.lower().endswith(('.jpg', '.png'))]
-                    if images:
-                        pixmap = QPixmap(os.path.join(custom_dir, images[0]))
-                        if not pixmap.isNull():
-                            scaled = pixmap.scaled(240, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                            self.wallpaper_preview_label.setPixmap(scaled)
-                            self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: transparent;")
-                            self.wallpaper_status_label.setText("自定义壁纸")
-                            return
-                self.wallpaper_preview_label.setText("📤\n请上传自定义图片")
+                from core.wallpaper_manager import WallpaperManager
+                items = WallpaperManager().list_wallpapers()
+                if items:
+                    first = items[0]
+                    pixmap = QPixmap(first.get("path", ""))
+                    if not pixmap.isNull():
+                        scaled = pixmap.scaled(240, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                        self.wallpaper_preview_label.setPixmap(scaled)
+                        self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: transparent;")
+                        self.wallpaper_status_label.setText(f"自定义壁纸（已导入 {len(items)} 张）")
+                        return
+                self.wallpaper_preview_label.setText("📤\n请导入自定义图片")
                 self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: #333; color: white; font-size: 20px;")
-                self.wallpaper_status_label.setText("未上传自定义壁纸")
+                self.wallpaper_status_label.setText("未导入自定义壁纸")
             elif self.mode_random.isChecked():
                 self.wallpaper_preview_label.setText("🎲\n随机切换")
                 self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: #333; color: white; font-size: 20px;")
@@ -461,48 +458,13 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
             logger.error(f"应用壁纸更改失败: {e}", exc_info=True)
 
     def _upload_custom_wallpaper(self):
+        """导入/删除统一交给壁纸管理窗口，避免两处逻辑各写一份。"""
         try:
-            desktop_path = os.path.expanduser("~/Desktop")
-            file_path, _ = QFileDialog.getOpenFileName(
-                self,
-                "选择壁纸图片",
-                desktop_path,
-                "图片文件 (*.jpg *.png *.jpeg *.bmp)"
-            )
-            if not file_path:
-                return
-
-            styles_dir = get_resource_path("Resource/wallpaper_styles")
-            custom_dir = os.path.join(styles_dir, "custom")
-            os.makedirs(custom_dir, exist_ok=True)
-
-            ext = os.path.splitext(file_path)[1]
-            dest_path = os.path.join(custom_dir, f"bg_01{ext}")
-            shutil.copy2(file_path, dest_path)
-
-            theme = self.theme_mgr.get_current_theme()
-            style_config = {
-                "text_color": theme.get("text", "#FFFFFF"),
-                "glow_color": "#00F5FF",
-                "glow_width": 20,
-                "border_color": "#FFFFFF",
-                "border_width": 2,
-                "size": 280,
-                "weight": "bold"
-            }
-            json_path = os.path.join(custom_dir, "style.json")
-            with open(json_path, 'w', encoding='utf-8') as f:
-                json.dump(style_config, f, ensure_ascii=False, indent=4)
-
-            self.wallpaper_engine.styles_config = self.wallpaper_engine._load_all_styles()
-            self._update_wallpaper_preview()
-            self.mode_custom.setChecked(True)
-            self._update_ui_state()
-            logger.info(f"自定义壁纸已上传：{file_path}")
-            QMessageBox.information(self, "成功", "自定义壁纸已上传！点击「立即应用」生效。")
+            from ui.wallpaper_import_window import open_wallpaper_window
+            open_wallpaper_window(self.main_window, owner=self)
         except Exception as e:
-            logger.error(f"上传自定义壁纸失败: {e}", exc_info=True)
-            QMessageBox.warning(self, "错误", f"上传失败：{e}")
+            logger.error(f"打开壁纸管理窗口失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "错误", f"打开壁纸管理窗口失败：{e}")
 
     # ---------- 原有主题管理方法（保持不变，增加日志） ----------
     def _populate_list(self):
@@ -835,6 +797,15 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
                 logger.info(f"字体粗细修改为：{weight}")
         except Exception as e:
             logger.error(f"字体粗细修改失败: {e}", exc_info=True)
+
+    def showEvent(self, event):
+        # 窗口复用/从壁纸管理窗口返回时，刷新模式与预览
+        super().showEvent(event)
+        try:
+            self.wallpaper_engine.styles_config = self.wallpaper_engine._load_all_styles()
+            self._load_wallpaper_mode_state()
+        except Exception as e:
+            logger.debug(f"刷新壁纸状态失败：{e}")
 
     def closeEvent(self, event):
         try:

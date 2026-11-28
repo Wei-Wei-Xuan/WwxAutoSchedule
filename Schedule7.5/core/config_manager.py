@@ -12,6 +12,25 @@ from utils.file_utils import FileUtils
 from utils.logger import get_logger
 
 
+# GitHub 自动更新的默认配置。
+# 注意：enabled 默认 True —— 这是"部署到教室后自己会更新"的前提；
+# 早期没有仓库时检查会 404，只记日志，不影响使用。
+DEFAULT_GITHUB_UPDATE = {
+    "enabled": True,
+    "repo": "",                  # 空 = 用 version.GITHUB_REPO
+    "interval_hours": 6,
+    "jitter_minutes": 60,
+    "segments": 12,              # 并发分段数；学校出口有限，别太大
+    "mode": "download_only",     # download_only | install_now
+    "skipped_version": "",
+    "last_check_at": "",
+    "last_error": "",
+    "pending_version": "",
+    "auto_time_sync": True,
+    "time_sync_task_installed": False,
+}
+
+
 class ConfigManager:
     """配置管理器（单例）"""
     _instance = None
@@ -66,6 +85,12 @@ class ConfigManager:
                 # 【新增】应用版本号
                 if "app_version" not in self._config:
                     self._config["app_version"] = "0.0.0"
+                # 【7.6】GitHub 自动更新配置（旧配置缺字段时补齐）
+                if "github_update" not in self._config or not isinstance(self._config.get("github_update"), dict):
+                    self._config["github_update"] = dict(DEFAULT_GITHUB_UPDATE)
+                else:
+                    for _k, _v in DEFAULT_GITHUB_UPDATE.items():
+                        self._config["github_update"].setdefault(_k, _v)
 
                 self.logger.info(f"配置文件加载成功：{self._config_path}")
                 return
@@ -115,7 +140,9 @@ class ConfigManager:
                 "config_version": 0
             },
             # 【新增】应用版本号
-            "app_version": "0.0.0"
+            "app_version": "0.0.0",
+            # 【7.6】GitHub 自动更新
+            "github_update": dict(DEFAULT_GITHUB_UPDATE)
         }
 
     def _migrate_old_data(self):
@@ -436,3 +463,18 @@ class ConfigManager:
         if not version or not version.strip():
             return False
         return self.update({"app_version": version.strip()})
+
+    # ================= 【7.6】GitHub 自动更新 =================
+    def get_github_update(self) -> Dict[str, Any]:
+        """返回补齐默认值后的 GitHub 更新配置（不会写盘）。"""
+        cfg = self.get("github_update", {})
+        merged = dict(DEFAULT_GITHUB_UPDATE)
+        if isinstance(cfg, dict):
+            merged.update(cfg)
+        return merged
+
+    def set_github_update(self, **updates) -> bool:
+        """局部更新 GitHub 更新配置（只覆盖传入的键）。"""
+        if not updates:
+            return True
+        return self.update({"github_update": updates})

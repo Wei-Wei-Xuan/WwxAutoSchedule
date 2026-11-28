@@ -40,6 +40,7 @@ class IdleAutoClose(QObject):
         self._seconds = max(1, int(seconds))
         self._guard = guard
         self._app = QApplication.instance()
+        self._installed = False
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -56,7 +57,17 @@ class IdleAutoClose(QObject):
             except Exception:
                 pass
 
-        self._timer.start(self._seconds * 1000)
+        self.start()
+
+    def start(self):
+        """开始（或重新开始）一轮计时；窗口重新显示时调用。"""
+        try:
+            if self._app is not None and not self._installed:
+                self._app.installEventFilter(self)
+                self._installed = True
+            self._timer.start(self._seconds * 1000)
+        except Exception:
+            pass
 
     # ---------- 事件过滤 ----------
     def eventFilter(self, obj, event):
@@ -89,7 +100,8 @@ class IdleAutoClose(QObject):
     def stop(self):
         try:
             self._timer.stop()
-            if self._app is not None:
+            if self._app is not None and self._installed:
                 self._app.removeEventFilter(self)
+                self._installed = False
         except Exception:
             pass

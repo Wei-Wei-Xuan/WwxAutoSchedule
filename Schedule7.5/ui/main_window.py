@@ -892,10 +892,8 @@ class MainWindow(QMainWindow, BaseWindow):
     # ----------------- 设置窗口 -----------------
     def _set(self):
         try:
-            from ui.settings import SettingsWindow
-            settings = SettingsWindow(self, self)
-            settings.request_close_app.connect(self._close_app)
-            settings.show()
+            from ui.settings import open_settings_window
+            open_settings_window(self)
         except Exception as e:
             logger.error(f"打开设置窗口失败: {e}", exc_info=True)
 

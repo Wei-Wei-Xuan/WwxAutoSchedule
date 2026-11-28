@@ -5,7 +5,7 @@
 
 ## 1. 这是什么
 
-面向中学班级的 Windows 桌面课表工具。Python 3.11 + PyQt5，约 **17,600 行 / 54 个 py**。
+面向中学班级的 Windows 桌面课表工具。Python 3.11 + PyQt5，约 **18,800 行 / 57 个 py**。
 功能：双模课表（竖版/横条）、四风格壁纸引擎、电源调度、单双周、换课调课、局域网通信、管理员远程管控、全量 ZIP 自动升级、意见反馈。
 当前版本 **v7.5**（T4 网络重写已合并，待真机验收）。代码是唯一真相，README 与 PPT 部分内容停留在旧版本。
 
@@ -80,7 +80,27 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
   5. 取证/根因/验证：`_docs/changes/2026-11-27-局域网通信重写.md`；
      选型：`_docs/design/T4-调研-局域网选型.md`。
   L1/L2 全绿；**L3 真机验收待用户**（双机、推送更新全流程、断网续传、打包后分支）。
-- **下一任务（T5）**：自动更新模块优化（增量/TUF/断点），同样先调研再动手。
+- **本轮完成（T6 阶段 1）**：壁纸导入模块 + 工具窗口独立化
+  1. 新增 `ui/wallpaper_import_window.py`：拖拽 / 多选 / 文件夹 / 列表 / 删除 / 应用；
+  2. 新增 `core/wallpaper_manager.py`：按屏幕物理分辨率裁切、缩放、转 JPEG，存 AppData；
+  3. `wallpaper_engine` 同时读 AppData + Resource 风格，字号按背景高度等比换算；
+  4. 设置/外观/壁纸窗口统一走 `ui/window_registry.py`：独立、非模态、同 key 复用；
+  5. 验证：`tests/test_wallpaper_manager.py` 全绿；详情
+     `_docs/changes/2026-11-27-壁纸导入与窗口独立.md`。**L3 真机待验收**。
+- **本轮完成（T5）**：GitHub Releases 跨网自动更新
+  1. 新增 `version.py`（APP_VERSION/GITHUB_REPO，版本唯一真相）、`utils/version_utils.py`；
+  2. 新增 `update/github_source.py`（查 latest / 选资产 / digest）、
+     `update/github_download.py`（**分段并发 + 断点续传 + SHA-256**）、
+     `update/github_updater.py`（6h 调度 / download_only / 限流冷却）；
+  3. 关键实测：`github.com` 不通时，走 `api.github.com` 资产接口 302 到 CDN 仍可下载；
+     24 线程 110 MB / 118 s（954 KB/s）；
+  4. 新增 `utils/time_sync.py`（开机校时）与 `utils/net_tls.py`（Windows 证书库优先，
+     兼容 Watt Toolkit / 学校 TLS 审计；时间错或证书错都会让 HTTPS 直接失败）；
+  5. 设置页「作者及更多」新增：检查更新 / 同步时间 / 开机自动校时；
+  6. 发布脚本 `packaging/make_release.py`（ZIP + sha256 + latest.json）；
+  7. 验证：新增 28+6 个 L2/冒烟测试全绿，T4/T6 回归全绿。**L3 真机待验收**；
+     详情 `_docs/changes/2026-11-28-GitHub自动更新接入.md`。
+- **下一任务（T6 阶段 2）**："仅渲染字体"覆盖层模式，先出方案再实现，用户逐步监督。
 - **未完成的小需求**：壁纸可视化配置器（独立工具，导出 `style.json`）。
 - **已知未修**：`swap_course_dialog.py` 缺 `QFrame/QWidget` import（点击"替换课程"会静默失败）；`_replace_in_list` 只替换首个同名课。
 - **网络注意**：新旧版本混跑时实时聊天不通（12346 协议变更），更新通道兼容；
