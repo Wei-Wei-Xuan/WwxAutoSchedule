@@ -17,8 +17,8 @@ from PyQt5.QtWidgets import (
     QWidget, QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QComboBox,
     QDateEdit, QScrollArea
 )
-from PyQt5.QtCore import Qt, pyqtSignal, QDate, QTimer
-from PyQt5.QtGui import QFont, QIcon
+from PyQt5.QtCore import Qt, pyqtSignal, QDate, QTimer, QUrl
+from PyQt5.QtGui import QDesktopServices, QFont, QIcon
 
 from ui.base_window import BaseWindow
 from ui.idle_autoclose import IdleAutoClose
@@ -221,8 +221,33 @@ class SettingsWindow(QDialog, BaseWindow):
             event.accept()
 
     # ================= 功能按钮 =================
+    def _open_about_html(self):
+        """打开随程序打包的 about.html（开发历程）。"""
+        try:
+            path = self._get_resource_path("about.html")
+            if not os.path.exists(path):
+                QMessageBox.warning(
+                    None, "找不到 About 页面",
+                    f"没有找到 about.html：\n{path}\n\n"
+                    "如果是打包版，请确认 about.html 已随程序一起安装。"
+                )
+                return False
+            ok = QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            if not ok:
+                # 少数机器没有注册默认浏览器，退回 Windows 的 startfile
+                os.startfile(path)
+            logger.info(f"已打开 About 页面：{path}")
+            return True
+        except Exception as e:
+            logger.error(f"打开 About 页面失败: {e}", exc_info=True)
+            QMessageBox.warning(None, "打开失败", f"无法打开 About 页面：{e}")
+            return False
+
     def _show_author_window(self):
         try:
+            # 7.8.1：恢复“点作者及更多 → 打开 About 开发历程”的行为；
+            # 更新/校时窗口继续保留。
+            self._open_about_html()
             author_win = QDialog(self)
             author_win.setWindowTitle("作者信息")
             author_win.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
@@ -273,6 +298,10 @@ class SettingsWindow(QDialog, BaseWindow):
             task_btn = QPushButton("开机自动校时（需管理员）")
             task_btn.clicked.connect(lambda: self._install_time_task(task_btn))
             layout.addWidget(task_btn)
+
+            about_btn = QPushButton("📖 打开 About（开发历程）")
+            about_btn.clicked.connect(self._open_about_html)
+            layout.addWidget(about_btn)
 
             close_btn = QPushButton("关闭")
             close_btn.clicked.connect(author_win.close)
