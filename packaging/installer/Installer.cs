@@ -15,7 +15,7 @@ using Microsoft.Win32;
 static class Program
 {
     const string AppName = "Wwx 自动课表";
-    const string AppVersion = "7.6";
+    const string AppVersion = "7.8";
     const string RegKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WwxAutoSchedule";
 
     static string DefaultDirPath()
@@ -255,7 +255,7 @@ class SetupForm : Form
 
         var title = new Label
         {
-            Text = "Wwx 自动课表  v" + "7.6",
+            Text = "Wwx 自动课表  v7.8",
             Font = new Font("Microsoft YaHei", 14, FontStyle.Bold),
             Location = new Point(20, 18),
             AutoSize = true

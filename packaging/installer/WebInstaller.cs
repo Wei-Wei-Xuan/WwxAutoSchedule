@@ -24,7 +24,7 @@ static class Program
 {
     const string Repo = "Wei-Wei-Xuan/WwxAutoSchedule";
     const string AppName = "Wwx 自动课表";
-    const string AppVersion = "7.6";
+    const string AppVersion = "7.8";
     const string RegKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WwxAutoSchedule";
 
     static string DefaultDirPath()
