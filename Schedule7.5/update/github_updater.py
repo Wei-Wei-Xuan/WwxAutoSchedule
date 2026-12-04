@@ -41,9 +41,9 @@ from version import APP_VERSION, GITHUB_REPO
 logger = get_logger(__name__)
 
 INITIAL_DELAY_SECONDS = 45          # 启动后先等局域网广播，再查 GitHub
-RETRY_SHORT_SECONDS = 30 * 60       # 普通失败 30 分钟后再试
-RETRY_MAX_TIMES = 3                  # 连续普通失败 3 次后回到正常间隔
-MIN_CHECK_GAP_SECONDS = 2 * 3600    # 无论如何两次检查至少隔 2 小时（防重启风暴）
+RETRY_SHORT_SECONDS = 10 * 60       # 普通失败 10 分钟后再试
+RETRY_MAX_TIMES = 3                 # 连续普通失败 3 次后回到正常间隔
+MIN_CHECK_GAP_SECONDS = 10 * 60     # 两次检查至少隔 10 分钟（防重启风暴）
 
 
 def _human_size(num: float) -> str:
@@ -59,6 +59,23 @@ def _parse_iso(text):
         return datetime.strptime(str(text), "%Y-%m-%d %H:%M:%S")
     except Exception:
         return None
+
+
+def _safe_slot(func):
+    """PyQt5 的 slot 里抛未捕获异常会导致 qFatal 闪退；统一兜底记日志。"""
+    def wrapper(self, *args, **kwargs):
+        try:
+            return func(self, *args, **kwargs)
+        except Exception as e:
+            logger.error(f"[GitHub] {func.__name__} 异常：{e}", exc_info=True)
+            try:
+                if func.__name__ in ("_on_check_result", "_tick"):
+                    self.check_finished.emit(False, f"检查更新异常：{e}")
+            except Exception:
+                pass
+            return None
+    wrapper.__name__ = func.__name__
+    return wrapper
 
 
 class GitHubCheckWorker(QThread):
@@ -251,7 +268,7 @@ class GitHubUpdater(QObject):
 
     def _seconds_until_next_check(self) -> int:
         cfg = self._cfg()
-        interval = max(1, int(cfg.get("interval_hours") or 6)) * 3600
+        interval = max(5, int(float(cfg.get("interval_hours") or 0.5) * 3600))
         last = _parse_iso(cfg.get("last_check_at"))
         if last:
             elapsed = (datetime.now() - last).total_seconds()
@@ -268,6 +285,7 @@ class GitHubUpdater(QObject):
         ms = max(5, int(seconds * 1000))
         self._timer.start(ms)
 
+    @_safe_slot
     def _tick(self):
         if self._stopped:
             return
@@ -281,9 +299,9 @@ class GitHubUpdater(QObject):
 
     def _schedule_normal(self):
         cfg = self._cfg()
-        interval = max(1, int(cfg.get("interval_hours") or 6)) * 3600
-        jitter_min = max(0, int(cfg.get("jitter_minutes") or 60))
-        seconds = interval + random.uniform(-jitter_min, jitter_min) * 60
+        interval = max(5, int(float(cfg.get("interval_hours") or 0.5) * 3600))
+        jitter_min = max(0, int(cfg.get("jitter_minutes") or 5))
+        seconds = max(120, interval + random.uniform(-jitter_min, jitter_min) * 60)
         self._retry_count = 0
         self._arm(seconds)
 
@@ -318,9 +336,11 @@ class GitHubUpdater(QObject):
         self._check_worker.start()
         return True
 
+    @_safe_slot
     def _on_check_thread_finished(self):
         self._check_worker = None
 
+    @_safe_slot
     def _on_check_result(self, res: dict):
         kind = res.get("type")
         message = res.get("message") or ""
@@ -425,14 +445,17 @@ class GitHubUpdater(QObject):
         self._download_worker.finished.connect(self._on_download_thread_finished)
         self._download_worker.start()
 
+    @_safe_slot
     def _on_install_complete(self, success: bool, message: str):
         """install_now 模式：_do_update 结束后走与局域网更新相同的收尾。"""
         self.updater._end_update(bool(success))
         self.updater.update_complete.emit(bool(success), message)
 
+    @_safe_slot
     def _on_download_thread_finished(self):
         self._download_worker = None
 
+    @_safe_slot
     def _on_download_ready(self, version: str, message: str):
         self.config_mgr.set_github_update(pending_version=version)
         self.updater._end_update(True)
@@ -441,6 +464,7 @@ class GitHubUpdater(QObject):
         self.ready.emit(version, message)
         self._schedule_normal()
 
+    @_safe_slot
     def _on_download_failed(self, message: str):
         self.updater._end_update(False)
         self.config_mgr.set_github_update(last_error=message)

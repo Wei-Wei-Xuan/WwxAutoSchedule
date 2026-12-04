@@ -16,7 +16,7 @@ from PyQt5.QtWidgets import (
     QWidget, QMessageBox, QApplication, QDesktopWidget,
     QScrollArea, QGridLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QFrame, QTabWidget, QSpacerItem, QSizePolicy,
-    QButtonGroup, QRadioButton, QSpinBox, QFileDialog
+    QButtonGroup, QRadioButton, QSpinBox, QFileDialog, QScroller
 )
 from PyQt5.QtCore import Qt, QDate, QTime
 from PyQt5.QtGui import QFont, QIcon, QIntValidator
@@ -34,10 +34,14 @@ logger = get_logger(__name__)
 class ScheduleCreatorWindow(QDialog, BaseWindow):
     """一体化课表录入窗口（带导入功能）"""
 
-    def __init__(self, is_used=True, parent=None, modal=False):
+    def __init__(self, is_used=True, parent=None, modal=False,
+                 existing_schedule_path=None, evening_only=False):
         super().__init__(parent)
         self.logger = logger
         self.is_used = is_used
+        self.existing_schedule_path = existing_schedule_path or ""
+        self.evening_only = bool(evening_only)
+        self._evening_saved = False
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint if parent is None else Qt.FramelessWindowHint | Qt.Dialog)
         self.setModal(modal)
 
@@ -58,6 +62,13 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self.hide_seconds = 60   # 默认60秒
         self.show_seconds = 60
 
+        # 晚自习（7.8 新增）：默认 3 节，可在界面增删改
+        self.evening_times = [
+            (QTime(18, 50), QTime(19, 50)),
+            (QTime(20, 0), QTime(21, 0)),
+            (QTime(21, 0), QTime(21, 50)),
+        ]
+
         # 放学时间配置（分钟数）
         self.lunch_break_start = DEFAULT_LUNCH_START
         self.lunch_break_end = DEFAULT_LUNCH_END
@@ -75,6 +86,11 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self._setup_default_times()
         self._refresh_schedule_grid()
         self._initializing = False
+
+        if self.existing_schedule_path:
+            self._load_existing_schedule(self.existing_schedule_path)
+        if self.evening_only:
+            self._enter_evening_only_mode()
         logger.info("课表编辑器初始化完成")
 
     # ---------- UI 构建 ----------
@@ -127,10 +143,63 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self._build_bottom_buttons()
 
         self.scroll.setWidget(self.content_widget)
-        main_layout.addWidget(self.scroll, stretch=1)
+
+        # 7.8 触屏适配：手指拖动滚动 + 右侧大号翻页按钮
+        try:
+            QScroller.grabGesture(self.scroll.viewport(), QScroller.LeftMouseButtonGesture)
+            QScroller.grabGesture(self.scroll.viewport(), QScroller.TouchGesture)
+        except Exception as e:
+            logger.debug(f"启用触摸滚动失败：{e}")
+
+        scroll_row = QHBoxLayout()
+        scroll_row.setContentsMargins(0, 0, 0, 0)
+        scroll_row.setSpacing(4)
+        scroll_row.addWidget(self.scroll, stretch=1)
+
+        touch_col = QVBoxLayout()
+        touch_col.setContentsMargins(0, 8, 4, 8)
+        touch_col.setSpacing(6)
+        for text, tip in (
+            ("⤒", "回到顶部"),
+            ("▲", "上翻一页"),
+            ("▼", "下翻一页"),
+            ("⤓", "回到底部"),
+        ):
+            btn = QPushButton(text)
+            btn.setFixedSize(52, 64)
+            btn.setToolTip(tip)
+            btn.setStyleSheet(
+                "QPushButton{background:#E8EDF2;color:#2C3E50;border:none;"
+                "border-radius:8px;font-size:20px;font-weight:bold;}"
+                "QPushButton:hover{background:#D5DDE5;}"
+            )
+            if text == "⤒":
+                btn.clicked.connect(lambda: self.scroll.verticalScrollBar().setValue(0))
+            elif text == "⤓":
+                btn.clicked.connect(
+                    lambda: self.scroll.verticalScrollBar().setValue(
+                        self.scroll.verticalScrollBar().maximum()
+                    )
+                )
+            elif text == "▲":
+                btn.clicked.connect(lambda: self._scroll_by(-0.8))
+            else:
+                btn.clicked.connect(lambda: self._scroll_by(0.8))
+            touch_col.addWidget(btn)
+        touch_col.addStretch()
+        scroll_row.addLayout(touch_col)
+        main_layout.addLayout(scroll_row, stretch=1)
 
         self.title_bar.setMouseTracking(True)
         self.init_window_drag(self.title_bar)
+
+    def _scroll_by(self, ratio):
+        try:
+            bar = self.scroll.verticalScrollBar()
+            step = int(self.scroll.viewport().height() * abs(ratio))
+            bar.setValue(bar.value() + (step if ratio > 0 else -step))
+        except Exception:
+            pass
 
     def _load_stylesheet(self):
         try:
@@ -149,6 +218,8 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self.btn_del_am.clicked.connect(lambda: self._del_course_time("am"))
         self.btn_add_pm.clicked.connect(lambda: self._add_course_time("pm"))
         self.btn_del_pm.clicked.connect(lambda: self._del_course_time("pm"))
+        self.btn_add_evening.clicked.connect(lambda: self._add_course_time("evening"))
+        self.btn_del_evening.clicked.connect(lambda: self._del_course_time("evening"))
         self.even_week_checkbox.toggled.connect(self._on_double_week_toggled)
         self.btn_sync_double.clicked.connect(self._sync_single_to_double)
         self.radio_start_date.toggled.connect(self._on_week_mode_changed)
@@ -168,6 +239,44 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         for s, e in default_pm:
             self.pm_course_times.append((s, e))
         self._update_time_config_ui()
+
+    def _load_existing_schedule(self, path: str):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            self._apply_imported_data(data, is_micro=True)
+            self.existing_schedule_path = path
+            logger.info(f"晚自习补录：已载入现有课表 {path}")
+        except Exception as e:
+            logger.error(f"载入现有课表失败：{e}", exc_info=True)
+            QMessageBox.warning(self, "载入失败", f"载入现有课表失败：{e}")
+
+    def _enter_evening_only_mode(self):
+        """只显示晚自习卡片，其它卡片隐藏；保存后不退出程序。"""
+        try:
+            for card in (getattr(self, "_basic_card", None),
+                         getattr(self, "_week_card", None),
+                         getattr(self, "_school_card", None),
+                         getattr(self, "_schedule_card", None)):
+                if card is not None:
+                    card.hide()
+            # 时间卡片里只保留晚自习部分不方便拆，整张显示但滚动到最下面
+            self.setWindowTitle("补充晚自习时间")
+            self.setMinimumSize(900, 620)
+            self.resize(980, 700)
+            self.btn_generate.setText("💾 保存晚自习时间")
+            self.btn_cancel.setText("稍后再说")
+            self.scroll.verticalScrollBar().setValue(
+                self.scroll.verticalScrollBar().maximum()
+            )
+            QMessageBox.information(
+                self, "补充晚自习时间",
+                "检测到这份课表还没有晚自习时间。\n\n"
+                "下面已导入你现有的课程与时间，只需要确认/修改晚自习时段，"
+                "点「保存晚自习时间」即可。不会改动原有课程。"
+            )
+        except Exception as e:
+            logger.error(f"进入晚自习补录模式失败：{e}", exc_info=True)
 
     # ---------- 基本信息卡片 ----------
     def _build_basic_info_card(self):
@@ -217,6 +326,7 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         import_layout.addStretch()
         layout.addLayout(import_layout)
 
+        self._basic_card = card
         self.content_layout.addWidget(card)
 
     # ---------- 导入功能 ----------
@@ -373,6 +483,19 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
             self.school_over_time = data.get('school_over_time', DEFAULT_SCHOOL_OVER)
             self._update_school_over_ui()
 
+            # 晚自习：有就导入；没有就保留默认 3 节，等用户确认
+            evening = data.get('evening_study_configs') or []
+            if evening:
+                loaded = []
+                for cfg in evening:
+                    start = QTime.fromString(cfg.get('start_time', '18:50:00'), "HH:mm:ss")
+                    end = QTime.fromString(cfg.get('end_time', '19:50:00'), "HH:mm:ss")
+                    if start.isValid() and end.isValid():
+                        loaded.append((start, end))
+                if loaded:
+                    self.evening_times = loaded
+            self._update_time_config_ui()
+
             class_dir = data.get('class_dir', {})
             for day_str, courses in class_dir.items():
                 day = int(day_str) + 1
@@ -460,6 +583,7 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self.input_layout.addStretch()
         layout.addWidget(self.input_container)
         self._update_week_mode_ui()
+        self._week_card = card
         self.content_layout.addWidget(card)
 
     def _update_week_mode_ui(self):
@@ -567,15 +691,36 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         btn_pm_layout.addStretch()
         layout.addLayout(btn_pm_layout)
 
+        # ---- 晚自习时间（7.8 新增） ----
+        layout.addWidget(QLabel("晚自习时间（默认 3 节，可自行增删）："))
+        self.evening_time_container = QWidget()
+        self.evening_time_layout = QVBoxLayout(self.evening_time_container)
+        self.evening_time_layout.setContentsMargins(0, 0, 0, 0)
+        self.evening_time_layout.setSpacing(6)
+        layout.addWidget(self.evening_time_container)
+
+        btn_evening_layout = QHBoxLayout()
+        self.btn_add_evening = QPushButton("+ 添加晚自习")
+        self.btn_add_evening.setProperty("role", "secondary")
+        self.btn_del_evening = QPushButton("- 删除最后一节")
+        self.btn_del_evening.setProperty("role", "danger")
+        btn_evening_layout.addWidget(self.btn_add_evening)
+        btn_evening_layout.addWidget(self.btn_del_evening)
+        btn_evening_layout.addStretch()
+        layout.addLayout(btn_evening_layout)
+
         hint = QLabel("💡 增删课程后，下方「课程录入」区域将自动同步更新")
         hint.setStyleSheet("color: #888; font-size: 12px; padding-top: 8px;")
         layout.addWidget(hint, alignment=Qt.AlignCenter)
 
+        self._time_card = card
         self.content_layout.addWidget(card)
 
     def _update_time_config_ui(self):
         self._clear_layout(self.am_time_layout)
         self._clear_layout(self.pm_time_layout)
+        if hasattr(self, "evening_time_layout"):
+            self._clear_layout(self.evening_time_layout)
 
         for idx, (start, end) in enumerate(self.am_course_times, 1):
             row = self._create_time_row(idx, start, end, "am")
@@ -584,6 +729,11 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         for idx, (start, end) in enumerate(self.pm_course_times, 1):
             row = self._create_time_row(idx, start, end, "pm")
             self.pm_time_layout.addWidget(row)
+
+        if hasattr(self, "evening_time_layout"):
+            for idx, (start, end) in enumerate(self.evening_times, 1):
+                row = self._create_time_row(idx, start, end, "evening")
+                self.evening_time_layout.addWidget(row)
 
         self._update_buttons_state()
         self._refresh_schedule_grid()
@@ -594,14 +744,18 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        label = QLabel(f"第{idx}节：")
-        label.setFixedWidth(60)
+        if area == "evening":
+            label = QLabel(f"晚自习{idx}：")
+        else:
+            label = QLabel(f"第{idx}节：")
+        label.setFixedWidth(80)
         layout.addWidget(label)
 
         start_edit = QTimeEdit()
         start_edit.setDisplayFormat("HH:mm")
         start_edit.setTime(start)
         start_edit.setFixedWidth(100)
+        start_edit.setMinimumHeight(36)
         layout.addWidget(start_edit)
 
         layout.addWidget(QLabel(" 至 "))
@@ -610,6 +764,7 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         end_edit.setDisplayFormat("HH:mm")
         end_edit.setTime(end)
         end_edit.setFixedWidth(100)
+        end_edit.setMinimumHeight(36)
         layout.addWidget(end_edit)
 
         widget.start_edit = start_edit
@@ -625,9 +780,27 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self.btn_del_am.setEnabled(len(self.am_course_times) > 1)
         self.btn_add_pm.setEnabled(len(self.pm_course_times) < 5)
         self.btn_del_pm.setEnabled(len(self.pm_course_times) > 1)
+        if hasattr(self, "btn_add_evening"):
+            self.btn_add_evening.setEnabled(len(self.evening_times) < 5)
+            self.btn_del_evening.setEnabled(len(self.evening_times) > 1)
 
     def _add_course_time(self, area):
         try:
+            if area == "evening":
+                if len(self.evening_times) >= 5:
+                    QMessageBox.warning(self, "提示", "晚自习最多5节")
+                    return
+                if self.evening_times:
+                    last_end = self.evening_times[-1][1]
+                    new_start = last_end.addSecs(10 * 60)
+                    new_end = new_start.addSecs(50 * 60)
+                else:
+                    new_start = QTime(18, 50)
+                    new_end = QTime(19, 50)
+                self.evening_times.append((new_start, new_end))
+                self._update_time_config_ui()
+                return
+
             if area == "am":
                 if len(self.am_course_times) >= 5:
                     QMessageBox.warning(self, "提示", "上午课程最多5节")
@@ -658,6 +831,14 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
 
     def _del_course_time(self, area):
         try:
+            if area == "evening":
+                if len(self.evening_times) <= 1:
+                    QMessageBox.warning(self, "提示", "至少保留1节晚自习")
+                    return
+                self.evening_times.pop()
+                self._update_time_config_ui()
+                return
+
             if area == "am":
                 if len(self.am_course_times) <= 1:
                     QMessageBox.warning(self, "提示", "至少保留1节上午课程")
@@ -729,6 +910,7 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         preset_layout.addStretch()
         layout.addLayout(preset_layout)
 
+        self._school_card = card
         self.content_layout.addWidget(card)
 
     def _set_default_school_over(self):
@@ -770,6 +952,15 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
                 if row and hasattr(row, 'start_edit'):
                     new_pm.append((row.start_edit.time(), row.end_edit.time()))
             self.pm_course_times = new_pm
+
+            if hasattr(self, "evening_time_layout"):
+                new_evening = []
+                for i in range(self.evening_time_layout.count()):
+                    row = self.evening_time_layout.itemAt(i).widget()
+                    if row and hasattr(row, 'start_edit'):
+                        new_evening.append((row.start_edit.time(), row.end_edit.time()))
+                if new_evening:
+                    self.evening_times = new_evening
 
             self.lunch_break_start = self.lunch_start_edit.time().hour() * 60 + self.lunch_start_edit.time().minute()
             self.lunch_break_end = self.lunch_end_edit.time().hour() * 60 + self.lunch_end_edit.time().minute()
@@ -824,6 +1015,7 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self.tab_weeks.setTabEnabled(1, False)
 
         layout.addWidget(self.tab_weeks)
+        self._schedule_card = card
         self.content_layout.addWidget(card)
 
     def _refresh_schedule_grid(self):
@@ -970,6 +1162,17 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
                     "show_time": self._calc_time(e, show_min)
                 })
 
+            evening_configs = []
+            for idx, (s, e) in enumerate(self.evening_times, 1):
+                evening_configs.append({
+                    "course_name": f"晚自习{idx}",
+                    "button_attr": f"button_evening_{idx}",
+                    "start_time": time_to_str(s),
+                    "end_time": time_to_str(e),
+                    "hide_time": self._calc_time(s, -hide_min),
+                    "show_time": self._calc_time(e, show_min),
+                })
+
             def build_day_list(courses):
                 am_count = len(self.am_course_times)
                 pm_count = len(self.pm_course_times)
@@ -1038,6 +1241,8 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
                     "show_minute": show_min
                 },
                 "course_time_configs": course_time_configs,
+                "evening_study_configs": evening_configs,
+                "evening_study_enabled": bool(evening_configs),
                 "screensaver_config": screensaver_config,
                 "lunch_break_start": self.lunch_break_start,
                 "lunch_break_end": self.lunch_break_end,
@@ -1045,12 +1250,24 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
             }
 
             data_dir = self.file_utils.get_data_path()
-            filename = os.path.join(data_dir, f"{self.dataset_name}_schedule.json")
+            if self.evening_only and self.existing_schedule_path:
+                # 补录晚自习：写回原课表，不能另存成新文件
+                filename = self.existing_schedule_path
+            else:
+                filename = os.path.join(data_dir, f"{self.dataset_name}_schedule.json")
             last_schedule_path = os.path.join(data_dir, "last_schedule_path.json")
             self.file_utils.save_json(filename, final_data)
             self.file_utils.save_json(last_schedule_path, {"last_schedule_path": filename})
 
             logger.info(f"课表JSON文件已生成：{filename}")
+            if self.evening_only:
+                self._evening_saved = True
+                QMessageBox.information(
+                    self, "保存成功",
+                    "晚自习时间已保存，原有课程和时间未改动。"
+                )
+                self.accept()
+                return
             QMessageBox.information(self, "成功", f"JSON 文件已生成：\n{filename}\n程序将自动重启。")
             if self.is_used:
                 QApplication.quit()
@@ -1089,6 +1306,9 @@ class ScheduleCreatorWindow(QDialog, BaseWindow):
         self.content_layout.addWidget(bottom_bar)
 
     def closeEvent(self, event):
+        if self.evening_only:
+            event.accept()
+            return
         if not self.is_used and not self.btn_generate.isEnabled():
             QApplication.quit()
         event.accept()

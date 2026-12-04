@@ -59,7 +59,8 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | `config_manager.py` | 392 | config.json 读写/迁移、主题、壁纸状态、版本号、manual_admin |
 | `wallpaper_engine.py` | 423 | 壁纸渲染与轮换；字号按背景高度换算；读 AppData + Resource 风格 |
 | `wallpaper_manager.py` | 414 | 用户壁纸导入、目标分辨率裁切、清单与去重（2026-11-27 新增） |
-| `schedule_manager.py` | 261 | 单双周、当前/下一节、放学判定 |
+| `schedule_manager.py` | 约 400 | 单双周、当前/下一节（含晚自习）、放学判定 |
+| `homework_store.py` | 约 170 | 作业本/常用语 JSON（7.8 新增） |
 | `power_scheduler.py` | 232 | 电源调度后台线程 |
 | `weather.py` | 117 | Open-Meteo 天气 |
 | `file_utils.py` | 29 | ⚠️ README 未提及，且无对应 `.pyc`，**疑似死代码** |
@@ -75,7 +76,8 @@ Windows 桌面课表工具（Python 3.11 + PyQt5），面向中学班级：显�
 | `topbar/topbar_window.py` | 896 | 横条模式（❌ README 写作 `ui/topbar_window.py`） |
 | `theme_preferences_window.py` | 806 | 外观设置；自定义壁纸入口转到壁纸管理窗口 |
 | `settings.py` | 590 | 设置总入口；工具窗口统一非模态打开 |
-| `wallpaper_import_window.py` | 563 | 壁纸管理窗口：拖拽/选择/列表/删除/应用（2026-11-27 新增） |
+| `wallpaper_import_window.py` | 约 700 | 壁纸管理：模式/内置风格/自定义导入删除（7.8 扩展） |
+| `homework_window.py` | 约 500 | 晚自习窗口：次日课程、当日作业、常用语（7.8 新增） |
 | `feedback_window.py` | 718 | 意见反馈 |
 | `power_schedule_window.py` | 587 | 开关机可视化 |
 | `countdown.py` | 355 | 倒计时 |

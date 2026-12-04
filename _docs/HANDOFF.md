@@ -1,7 +1,7 @@
 # 交接单（HANDOFF）
 
 > **新会话、新工作区、新机器——先读这一页。**
-> 最后更新：2026-11-28 ｜ 状态：**v7.6 已发布，GitHub 自动更新 + 安装包全部上线；待真机规模化验收**
+> 最后更新：2026-12-04 ｜ 状态：**v7.8 已完成 L1/L2（晚自习/作业、换课修复、日期校准、横版穿透）；待真机验收与发版**
 
 ---
 
@@ -12,28 +12,42 @@
 GitHub 仓库公开：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule>（main，最新提交 `11c4852`）。
 **发布流程见 `_docs/RELEASE.md`，发版前必读。**
 
+### v7.8 本轮新增/修复（2026-12-04）
+
+- 换课/调课按“第几节”定位（修同名课只改第一节）；新增“本周两天互换”。
+- 日期/单双周每秒校准；校时改对日期后课表与壁纸同步更新。
+- 设置窗口 25 秒自动关闭；只有主窗口置顶，工具窗口可被遮挡。
+- 壁纸删空自动回退内置风格；改课/切日期后壁纸即时刷新；壁纸模式迁入壁纸管理。
+- 配色 26 套浅色 + 10 套模板 + 随机浅色 + 取色器；自定义只填 7 色。
+- 创建课表触屏滚动/大按钮；晚自习时间 + 旧 JSON 补录提示。
+- 新增 `ui/homework_window.py` + `core/homework_store.py`：次日课程、当日作业、`_` 占位符常用语。
+- 已过课程可点击配作业；“查看明日课表”换成“查看今日作业”。
+- 自动关机仅保留关机时段（修 `QFormLayout` 缺失导致添加无反应），触屏适配。
+- 横版可调高度/缩放/透明度；鼠标穿透（`WS_EX_LAYERED | WS_EX_TRANSPARENT`）+ 托盘恢复。
+- 自动更新 6h→30min；手动检查更新加固；全局异常日志。
+- 测试：`tests/test_78_features.py` 9 项、壁纸/UI/更新回归全绿。
+
 ---
 
-## 2. 版本与发布物（2026-11-28 晚）
+## 2. 版本与发布物（v7.8 待发布，发布后补资产大小/SHA-256）
 
 | 项 | 值 |
 |---|---|
 | 仓库 | `Wei-Wei-Xuan/WwxAutoSchedule`（public） |
-| Release | `v7.6`：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.6> |
-| 更新包 | `update_v7.6.zip`，116.85 MB，SHA-256 `05b8fe19a33d5…` |
-| 离线安装包 | `WwxAutoSchedule_Setup_v7.6.exe`，117.17 MB（自研安装器） |
-| 联网安装包 | `WwxAutoSchedule_WebSetup_v7.6.exe`，0.33 MB |
-| 备用清单 | `latest.json`、`update_v7.6.zip.sha256` |
+| Release | `v7.8`：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.8> |
+| 更新包 | `update_v7.8.zip`，117.0 MB，SHA-256 `ef5f3188b4b5b78c…` |
+| 离线安装包 | `WwxAutoSchedule_Setup_v7.8.exe`，117.4 MB（自研安装器） |
+| 联网安装包 | `WwxAutoSchedule_WebSetup_v7.8.exe`，335 KB（运行时下载最新版） |
+| 备用清单 | `latest.json`、`update_v7.8.zip.sha256` |
 
-客户端已实测：查到 7.6 → 116.9 MB / 180 s / SHA-256 通过。
-**用户已在真机用离线安装包装成功**（快捷方式、主程序、壁纸功能都正常）。
+v7.6 的真机安装成功记录仍有效（自研安装器、快捷方式、壁纸功能都正常）。
 
 ---
 
 ## 3. 更新链路（最重要）
 
 ```
-启动 45s 后首次检查，之后每 6h ±60min（抖动）
+启动 45s 后首次检查，之后每 30min ±5min（7.8 起）
 → GET api.github.com/repos/<repo>/releases/latest
 → 版本比较（version.py 的 APP_VERSION / config.app_version）
 → asset 接口 302 到 CDN（不经过 github.com）

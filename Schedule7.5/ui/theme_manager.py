@@ -250,6 +250,127 @@ class ThemeManager(QObject):
                 "secondary": "#FADBD8", "secondary_hover": "#F0C4C0", "secondary_pressed": "#E6ADA8",
                 "background": "#FADBD8",
                 "text": "#4A302E"
+            },
+            # ===== 7.8 新增 10 套浅色调（放在内置末尾，旧偏好做偏移迁移） =====
+            # 17. 云朵蓝
+            {
+                "name": "云朵蓝",
+                "normal_start": "#BBD8F5", "normal_end": "#D6E7FA",
+                "normal_hover": "#D6E7FA", "normal_pressed": "#9FC4E8",
+                "active1_start": "#BFE3D0", "active1_end": "#D9F0E4",
+                "active1_hover": "#D9F0E4", "active1_pressed": "#A0D0B8",
+                "active2_start": "#F6D6C7", "active2_end": "#FBE7DD",
+                "active2_hover": "#FBE7DD", "active2_pressed": "#E8BFA8",
+                "secondary": "#E4EDF7", "secondary_hover": "#D5E2F0", "secondary_pressed": "#C6D7E8",
+                "background": "#F4F8FD", "text": "#2C3E50"
+            },
+            # 18. 海盐青
+            {
+                "name": "海盐青",
+                "normal_start": "#A8E0D4", "normal_end": "#C9EFE7",
+                "normal_hover": "#C9EFE7", "normal_pressed": "#8CCBBE",
+                "active1_start": "#F6D6C7", "active1_end": "#FBE7DD",
+                "active1_hover": "#FBE7DD", "active1_pressed": "#E8BFA8",
+                "active2_start": "#D8C9ED", "active2_end": "#E9DFF6",
+                "active2_hover": "#E9DFF6", "active2_pressed": "#C4B0DC",
+                "secondary": "#DFF1EC", "secondary_hover": "#CFE6DF", "secondary_pressed": "#BFDAD2",
+                "background": "#F2FAF8", "text": "#2D4A46"
+            },
+            # 19. 奶油杏
+            {
+                "name": "奶油杏",
+                "normal_start": "#F3D2A8", "normal_end": "#F8E3C6",
+                "normal_hover": "#F8E3C6", "normal_pressed": "#E0BC8C",
+                "active1_start": "#C9E3C1", "active1_end": "#DFF0D9",
+                "active1_hover": "#DFF0D9", "active1_pressed": "#B0D0A6",
+                "active2_start": "#C6DDF0", "active2_end": "#DEEBF7",
+                "active2_hover": "#DEEBF7", "active2_pressed": "#AAC6E0",
+                "secondary": "#F4E8D8", "secondary_hover": "#EBDCC8", "secondary_pressed": "#E2D0B8",
+                "background": "#FFF9F1", "text": "#4A3B2A"
+            },
+            # 20. 樱花粉
+            {
+                "name": "樱花粉",
+                "normal_start": "#F6C7D2", "normal_end": "#FBDCE3",
+                "normal_hover": "#FBDCE3", "normal_pressed": "#E8AEBE",
+                "active1_start": "#CBE3F0", "active1_end": "#E0F0F8",
+                "active1_hover": "#E0F0F8", "active1_pressed": "#B0D0E4",
+                "active2_start": "#D8E8C8", "active2_end": "#E8F2DE",
+                "active2_hover": "#E8F2DE", "active2_pressed": "#C0D6AC",
+                "secondary": "#F7E3E8", "secondary_hover": "#F0D4DC", "secondary_pressed": "#E8C5D0",
+                "background": "#FFF6F8", "text": "#4B3440"
+            },
+            # 21. 薄雾紫
+            {
+                "name": "薄雾紫",
+                "normal_start": "#D8C9ED", "normal_end": "#E9DFF6",
+                "normal_hover": "#E9DFF6", "normal_pressed": "#C4B0DC",
+                "active1_start": "#C6E3D9", "active1_end": "#DFF1EA",
+                "active1_hover": "#DFF1EA", "active1_pressed": "#A8D0C2",
+                "active2_start": "#F3D8B8", "active2_end": "#FAE8D4",
+                "active2_hover": "#FAE8D4", "active2_pressed": "#E0C098",
+                "secondary": "#ECE5F6", "secondary_hover": "#E0D6EE", "secondary_pressed": "#D4C7E6",
+                "background": "#F8F5FC", "text": "#3E3450"
+            },
+            # 22. 青提绿
+            {
+                "name": "青提绿",
+                "normal_start": "#BFE0AE", "normal_end": "#D7EDCC",
+                "normal_hover": "#D7EDCC", "normal_pressed": "#A4CC90",
+                "active1_start": "#F3D8B8", "active1_end": "#FAE8D4",
+                "active1_hover": "#FAE8D4", "active1_pressed": "#E0C098",
+                "active2_start": "#C6DDF0", "active2_end": "#DEEBF7",
+                "active2_hover": "#DEEBF7", "active2_pressed": "#AAC6E0",
+                "secondary": "#E2F0DB", "secondary_hover": "#D4E6CA", "secondary_pressed": "#C6DCB9",
+                "background": "#F5FBF3", "text": "#33452D"
+            },
+            # 23. 燕麦灰
+            {
+                "name": "燕麦灰",
+                "normal_start": "#DED7CB", "normal_end": "#ECE7DE",
+                "normal_hover": "#ECE7DE", "normal_pressed": "#C8BFB0",
+                "active1_start": "#C9DCE8", "active1_end": "#E0EDF5",
+                "active1_hover": "#E0EDF5", "active1_pressed": "#AAC6D8",
+                "active2_start": "#E8D8C8", "active2_end": "#F2E7DC",
+                "active2_hover": "#F2E7DC", "active2_pressed": "#D4BEA8",
+                "secondary": "#EDE9E1", "secondary_hover": "#E2DDD2", "secondary_pressed": "#D7D1C3",
+                "background": "#FAF9F6", "text": "#3E3A34"
+            },
+            # 24. 海风薄荷
+            {
+                "name": "海风薄荷",
+                "normal_start": "#B9E6D8", "normal_end": "#D4F2E9",
+                "normal_hover": "#D4F2E9", "normal_pressed": "#9CD2C2",
+                "active1_start": "#F4D3D0", "active1_end": "#FBE5E3",
+                "active1_hover": "#FBE5E3", "active1_pressed": "#E0B8B4",
+                "active2_start": "#D8D0E6", "active2_end": "#E9E3F2",
+                "active2_hover": "#E9E3F2", "active2_pressed": "#C4B8D8",
+                "secondary": "#DDF2EC", "secondary_hover": "#CCE8E0", "secondary_pressed": "#BBDED4",
+                "background": "#F3FBF9", "text": "#2F4742"
+            },
+            # 25. 香槟金
+            {
+                "name": "香槟金",
+                "normal_start": "#E9D7B0", "normal_end": "#F3E7CD",
+                "normal_hover": "#F3E7CD", "normal_pressed": "#D4BE90",
+                "active1_start": "#C9DDD0", "active1_end": "#E0EEE5",
+                "active1_hover": "#E0EEE5", "active1_pressed": "#AAC8B6",
+                "active2_start": "#D8C9ED", "active2_end": "#E9DFF6",
+                "active2_hover": "#E9DFF6", "active2_pressed": "#C4B0DC",
+                "secondary": "#F1E9D8", "secondary_hover": "#E8DEC8", "secondary_pressed": "#DFD3B8",
+                "background": "#FDFBF5", "text": "#4A4130"
+            },
+            # 26. 雾霾蓝
+            {
+                "name": "雾霾蓝",
+                "normal_start": "#C3D2E3", "normal_end": "#DAE4EF",
+                "normal_hover": "#DAE4EF", "normal_pressed": "#A8BCD2",
+                "active1_start": "#D8D0E6", "active1_end": "#E9E3F2",
+                "active1_hover": "#E9E3F2", "active1_pressed": "#C4B8D8",
+                "active2_start": "#C9DDD0", "active2_end": "#E0EEE5",
+                "active2_hover": "#E0EEE5", "active2_pressed": "#AAC8B6",
+                "secondary": "#E3E9F0", "secondary_hover": "#D6DEE8", "secondary_pressed": "#C9D3E0",
+                "background": "#F6F8FB", "text": "#34404F"
             }
         ]
 
@@ -308,13 +429,32 @@ class ThemeManager(QObject):
     def _load_preferences(self):
         config_mgr = ConfigManager()
         self._preferences = config_mgr.get_theme_preferences()
+        # 7.8：内置主题从 16 套扩到 26 套。旧配置里的数字 key 是按旧下标存的，
+        # 需要整体后移 10 位，否则自定义主题的启用/权重会错位。
+        if self._preferences.get("theme_schema", 1) < 2:
+            legacy_builtin = 16
+            extra = len(self._builtin_themes) - legacy_builtin
+            shifted = {}
+            for key, value in list(self._preferences.items()):
+                if key in ("custom_themes", "font_weight", "theme_schema"):
+                    shifted[key] = value
+                elif key.isdigit() and int(key) >= legacy_builtin:
+                    shifted[str(int(key) + extra)] = value
+                else:
+                    shifted[key] = value
+            self._preferences = shifted
+            self._preferences["theme_schema"] = 2
+            config_mgr.set_theme_preferences(self._preferences)
+
         # 加载字体粗细
         self._font_weight = self._preferences.get("font_weight", "medium")
+        self._custom_themes = self._preferences.get("custom_themes", [])
         valid_keys = [str(i) for i in range(len(self._builtin_themes) + len(self._custom_themes))]
         for key in list(self._preferences.keys()):
-            if key not in valid_keys and key not in ("custom_themes", "font_weight"):
+            if key not in valid_keys and key not in (
+                "custom_themes", "font_weight", "theme_schema"
+            ):
                 del self._preferences[key]
-        self._custom_themes = self._preferences.get("custom_themes", [])
         for idx, theme in enumerate(self._custom_themes):
             if "name" not in theme:
                 theme["name"] = f"自定义 {idx+1}"
@@ -323,6 +463,7 @@ class ThemeManager(QObject):
         config_mgr = ConfigManager()
         self._preferences["custom_themes"] = self._custom_themes
         self._preferences["font_weight"] = self._font_weight
+        self._preferences.setdefault("theme_schema", 2)
         config_mgr.set_theme_preferences(self._preferences)
 
     def _rebuild_all_themes(self):
@@ -342,7 +483,8 @@ class ThemeManager(QObject):
             self._save_preferences()
 
     def _rebuild_preferences_after_deletion(self):
-        new_prefs = {"font_weight": self._font_weight}
+        new_prefs = {"font_weight": self._font_weight,
+                     "theme_schema": self._preferences.get("theme_schema", 2)}
         for i in range(len(self._builtin_themes)):
             key = str(i)
             if key in self._preferences:

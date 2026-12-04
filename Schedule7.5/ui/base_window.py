@@ -76,7 +76,7 @@ class BaseWindow:
     def _get_data_path(self, relative_path: str = "", see_and_create: bool = True) -> str:
         return self.file_utils.get_data_path(relative_path, see_and_create)
 
-    def apply_base_window_settings(self, title: str = "Wwx 自动课表7.5", stay_on_top: bool = True):
+    def apply_base_window_settings(self, title: str = "Wwx 自动课表7.8", stay_on_top: bool = True):
         self.setWindowTitle(title)
 
         icon_path = self._get_resource_path("icon.ico")
@@ -91,7 +91,7 @@ class BaseWindow:
 
     def setup_custom_title_bar(
         self,
-        title_text: str = "Wwx 自动课表7.5",
+        title_text: str = "Wwx 自动课表7.8",
         show_minimize: bool = True,
         show_close: bool = True,
         close_callback: Optional[Callable] = None

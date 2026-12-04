@@ -196,7 +196,7 @@ class ConfigTests(unittest.TestCase):
         cfg = mgr.get_github_update()
         self.assertTrue(cfg["enabled"])
         self.assertEqual(cfg["mode"], "download_only")
-        self.assertEqual(cfg["interval_hours"], 6)
+        self.assertEqual(cfg["interval_hours"], 0.5)
         self.assertEqual(cfg["segments"], 12)
 
         mgr.set_github_update(enabled=False, skipped_version="7.6")
@@ -204,7 +204,7 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse(cfg["enabled"])
         self.assertEqual(cfg["skipped_version"], "7.6")
         # 没传的键必须保留
-        self.assertEqual(cfg["interval_hours"], 6)
+        self.assertEqual(cfg["interval_hours"], 0.5)
         self.assertEqual(cfg["mode"], "download_only")
 
 

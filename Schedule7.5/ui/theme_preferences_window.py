@@ -4,28 +4,93 @@ ui/theme_preferences_window.py
 增加日志记录
 """
 import re
-from datetime import datetime
+import random
 
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QListWidget, QListWidgetItem, QWidget, QComboBox, QSpinBox,
     QScrollArea, QGridLayout, QLineEdit, QMessageBox,
-    QFrame, QRadioButton, QGroupBox,
+    QFrame, QRadioButton, QGroupBox, QColorDialog,
 )
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont, QPixmap
+from PyQt5.QtGui import QColor, QFont
 
 from ui.base_window import BaseWindow
 from ui.theme_manager import ThemeManager
-from core.wallpaper_engine import WallpaperEngine
-from core.schedule_manager import ScheduleManager
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 
+# 浅色模板：只有 7 个核心色，hover/pressed 由 _add_custom_theme 自动推导
+PALETTE_TEMPLATES = [
+    ("云朵蓝 · Cloud", {
+        "background": "#F4F8FD", "normal_start": "#BBD8F5", "normal_end": "#D6E7FA",
+        "active1_start": "#BFE3D0", "active1_end": "#D9F0E4",
+        "secondary": "#E4EDF7", "text": "#2C3E50",
+    }),
+    ("海盐青 · SeaSalt", {
+        "background": "#F2FAF8", "normal_start": "#A8E0D4", "normal_end": "#C9EFE7",
+        "active1_start": "#F6D6C7", "active1_end": "#FBE7DD",
+        "secondary": "#DFF1EC", "text": "#2D4A46",
+    }),
+    ("奶油杏 · Cream", {
+        "background": "#FFF9F1", "normal_start": "#F3D2A8", "normal_end": "#F8E3C6",
+        "active1_start": "#C9E3C1", "active1_end": "#DFF0D9",
+        "secondary": "#F4E8D8", "text": "#4A3B2A",
+    }),
+    ("樱花粉 · Sakura", {
+        "background": "#FFF6F8", "normal_start": "#F6C7D2", "normal_end": "#FBDCE3",
+        "active1_start": "#CBE3F0", "active1_end": "#E0F0F8",
+        "secondary": "#F7E3E8", "text": "#4B3440",
+    }),
+    ("薄雾紫 · Mist", {
+        "background": "#F8F5FC", "normal_start": "#D8C9ED", "normal_end": "#E9DFF6",
+        "active1_start": "#C6E3D9", "active1_end": "#DFF1EA",
+        "secondary": "#ECE5F6", "text": "#3E3450",
+    }),
+    ("青提绿 · Grape", {
+        "background": "#F5FBF3", "normal_start": "#BFE0AE", "normal_end": "#D7EDCC",
+        "active1_start": "#F3D8B8", "active1_end": "#FAE8D4",
+        "secondary": "#E2F0DB", "text": "#33452D",
+    }),
+    ("燕麦灰 · Oat", {
+        "background": "#FAF9F6", "normal_start": "#DED7CB", "normal_end": "#ECE7DE",
+        "active1_start": "#C9DCE8", "active1_end": "#E0EDF5",
+        "secondary": "#EDE9E1", "text": "#3E3A34",
+    }),
+    ("薄荷苏打 · Mint", {
+        "background": "#F3FBF9", "normal_start": "#B9E6D8", "normal_end": "#D4F2E9",
+        "active1_start": "#F4D3D0", "active1_end": "#FBE5E3",
+        "secondary": "#DDF2EC", "text": "#2F4742",
+    }),
+    ("香槟金 · Champagne", {
+        "background": "#FDFBF5", "normal_start": "#E9D7B0", "normal_end": "#F3E7CD",
+        "active1_start": "#C9DDD0", "active1_end": "#E0EEE5",
+        "secondary": "#F1E9D8", "text": "#4A4130",
+    }),
+    ("雾霾蓝 · Haze", {
+        "background": "#F6F8FB", "normal_start": "#C3D2E3", "normal_end": "#DAE4EF",
+        "active1_start": "#D8D0E6", "active1_end": "#E9E3F2",
+        "secondary": "#E3E9F0", "text": "#34404F",
+    }),
+]
+
+
+def _darken(hex_color: str, factor: float = 0.12) -> str:
+    try:
+        c = QColor(hex_color)
+        if not c.isValid():
+            return hex_color
+        return c.darker(int(100 + factor * 100)).name()
+    except Exception:
+        return hex_color
+
+
 class ThemePreferencesWindow(QDialog, BaseWindow):
-    """外观设置窗口（主题管理 + 壁纸设置）"""
+    """外观设置窗口（配色管理 + 字体设置）"""
+
+    PALETTE_TEMPLATES = PALETTE_TEMPLATES
 
     def __init__(self, parent=None, main_window=None):
         # 独立顶层窗口，避免被设置窗口的属主关系绑住
@@ -36,20 +101,17 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         self.current_index = self.theme_mgr._current_index
         self.main_window = main_window
 
-        self.wallpaper_engine = WallpaperEngine()
-
         self.setWindowTitle("外观设置")
         self.setModal(False)
+        # 7.8：只有主窗口置顶
         self.setWindowFlags(
-            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint |
-            Qt.WindowStaysOnTopHint
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint
         )
         self.resize(1100, 850)
 
         self._init_ui()
         self._populate_list()
         self._select_current()
-        self._update_wallpaper_preview()
 
         self.init_window_drag(self.title_bar)
         logger.info("外观设置窗口已打开")
@@ -150,48 +212,80 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         preview_layout.addWidget(self.preview_widget)
         right_vbox.addWidget(preview_group, stretch=1)
 
-        custom_group = QGroupBox("自定义主题")
+        custom_group = QGroupBox("自定义配色（快速版）")
+        custom_group.setFont(QFont("Microsoft YaHei", 11))
         custom_layout = QVBoxLayout(custom_group)
+        custom_layout.setSpacing(8)
+
+        tip = QLabel(
+            "不用再记 #RRGGBB：点色块直接选颜色，或先用模板/随机浅色一键填满，再微调。"
+        )
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: #666; font-size: 12px;")
+        custom_layout.addWidget(tip)
+
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(QLabel("配色模板："))
+        self.palette_combo = QComboBox()
+        self.palette_combo.addItem("（选择模板一键填充）", "")
+        for tpl_name, _colors in self.PALETTE_TEMPLATES:
+            self.palette_combo.addItem(tpl_name, tpl_name)
+        self.palette_combo.currentIndexChanged.connect(self._on_palette_selected)
+        preset_row.addWidget(self.palette_combo, stretch=1)
+        self.random_palette_btn = QPushButton("🎲 随机浅色")
+        self.random_palette_btn.clicked.connect(self._random_light_palette)
+        preset_row.addWidget(self.random_palette_btn)
+        self.copy_current_btn = QPushButton("📋 复制当前配色")
+        self.copy_current_btn.clicked.connect(self._copy_current_palette)
+        preset_row.addWidget(self.copy_current_btn)
+        custom_layout.addLayout(preset_row)
+
         name_layout = QHBoxLayout()
-        name_layout.addWidget(QLabel("名称:"))
+        name_layout.addWidget(QLabel("名称："))
         self.custom_name_edit = QLineEdit()
-        self.custom_name_edit.setPlaceholderText("请输入自定义主题名称")
+        self.custom_name_edit.setPlaceholderText("例如：雾蓝晨读")
         name_layout.addWidget(self.custom_name_edit)
         custom_layout.addLayout(name_layout)
 
         color_grid = QGridLayout()
-        color_grid.setVerticalSpacing(5)
+        color_grid.setVerticalSpacing(6)
         color_grid.setHorizontalSpacing(10)
         self.color_inputs = {}
+        # 只让用户填 7 个核心颜色，hover/pressed 由代码自动推导
         fields = [
             ("背景", "background"),
-            ("主按钮起始", "normal_start"),
-            ("主按钮结束", "normal_end"),
-            ("激活1起始", "active1_start"),
-            ("激活1结束", "active1_end"),
-            ("激活2起始", "active2_start"),
-            ("激活2结束", "active2_end"),
+            ("主按钮 A", "normal_start"),
+            ("主按钮 B", "normal_end"),
+            ("选中 A", "active1_start"),
+            ("选中 B", "active1_end"),
             ("辅助按钮", "secondary"),
-            ("辅助悬停", "secondary_hover"),
-            ("辅助按下", "secondary_pressed"),
-            ("文字颜色", "text")
+            ("文字颜色", "text"),
         ]
         for row, (label, key) in enumerate(fields):
             col = row % 2
             grid_row = row // 2
-            color_grid.addWidget(QLabel(label), grid_row, col*3)
+            color_grid.addWidget(QLabel(label), grid_row, col * 3)
             edit = QLineEdit()
             edit.setPlaceholderText("#RRGGBB")
             edit.setFixedWidth(95)
-            color_grid.addWidget(edit, grid_row, col*3+1)
-            preview = QFrame()
-            preview.setFixedSize(20, 20)
-            preview.setStyleSheet("background: #ffffff; border: 1px solid #999; border-radius: 3px;")
-            color_grid.addWidget(preview, grid_row, col*3+2)
-            self.color_inputs[key] = (edit, preview)
+            color_grid.addWidget(edit, grid_row, col * 3 + 1)
+            swatch = QPushButton()
+            swatch.setFixedSize(28, 28)
+            swatch.setStyleSheet(
+                "background: #ffffff; border: 1px solid #999; border-radius: 5px;"
+            )
+            swatch.setToolTip("点击选颜色")
+            swatch.clicked.connect(
+                lambda checked=False, k=key: self._pick_color(k)
+            )
+            color_grid.addWidget(swatch, grid_row, col * 3 + 2)
+            edit.textChanged.connect(
+                lambda text, k=key: self._update_swatch(k, text)
+            )
+            self.color_inputs[key] = (edit, swatch)
 
         custom_layout.addLayout(color_grid)
-        btn_add = QPushButton("➕ 添加自定义主题")
+        btn_add = QPushButton("➕ 保存为自定义配色")
         btn_add.clicked.connect(self._add_custom_theme)
         custom_layout.addWidget(btn_add)
         right_vbox.addWidget(custom_group)
@@ -225,74 +319,6 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         font_layout.addLayout(weight_row)
         content_layout.addWidget(font_group)
 
-        # ---- 壁纸设置（四种模式） ----
-        wallpaper_group = QGroupBox("🖼️ 壁纸设置")
-        wallpaper_group.setFont(QFont("Microsoft YaHei", 11))
-        wallpaper_layout = QVBoxLayout(wallpaper_group)
-
-        mode_group = QGroupBox("壁纸模式")
-        mode_group.setFont(QFont("Microsoft YaHei", 10))
-        mode_layout = QVBoxLayout(mode_group)
-
-        self.mode_off = QRadioButton("① 保持原有壁纸（完全关闭课表自动切换）")
-        self.mode_off.setStyleSheet("color: #ddd;")
-        mode_layout.addWidget(self.mode_off)
-
-        self.mode_text = QRadioButton("② 保持原有壁纸，但允许文字渲染")
-        self.mode_text.setStyleSheet("color: #ddd;")
-        mode_layout.addWidget(self.mode_text)
-
-        self.mode_random = QRadioButton("③ 随机（每天自动切换一种风格）")
-        self.mode_random.setStyleSheet("color: #ddd;")
-        mode_layout.addWidget(self.mode_random)
-
-        self.mode_custom = QRadioButton("④ 自定义壁纸（上传自己的图片）")
-        self.mode_custom.setStyleSheet("color: #ddd;")
-        mode_layout.addWidget(self.mode_custom)
-
-        wallpaper_layout.addWidget(mode_group)
-
-        upload_row = QHBoxLayout()
-        self.upload_custom_btn = QPushButton("📤 打开壁纸管理器（导入 / 删除）")
-        self.upload_custom_btn.clicked.connect(self._upload_custom_wallpaper)
-        upload_row.addWidget(self.upload_custom_btn)
-        upload_row.addStretch()
-        wallpaper_layout.addLayout(upload_row)
-
-        apply_row = QHBoxLayout()
-        self.apply_wallpaper_btn = QPushButton("✅ 立即应用")
-        self.apply_wallpaper_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #27ae60;
-                color: white;
-                border: none;
-                border-radius: 4px;
-                padding: 8px 20px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #1e8449;
-            }
-        """)
-        self.apply_wallpaper_btn.clicked.connect(self._apply_wallpaper_changes)
-        apply_row.addWidget(self.apply_wallpaper_btn)
-        apply_row.addStretch()
-        wallpaper_layout.addLayout(apply_row)
-
-        preview_row = QHBoxLayout()
-        self.wallpaper_preview_label = QLabel()
-        self.wallpaper_preview_label.setFixedSize(240, 135)
-        self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: #333;")
-        self.wallpaper_preview_label.setAlignment(Qt.AlignCenter)
-        preview_row.addWidget(self.wallpaper_preview_label)
-        self.wallpaper_status_label = QLabel()
-        self.wallpaper_status_label.setStyleSheet("color: #555; font-size: 12px;")
-        preview_row.addWidget(self.wallpaper_status_label)
-        preview_row.addStretch()
-        wallpaper_layout.addLayout(preview_row)
-
-        content_layout.addWidget(wallpaper_group)
-
         # ---- 底部 ----
         bottom_bar = QWidget()
         bottom_layout = QHBoxLayout(bottom_bar)
@@ -307,164 +333,6 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         main_layout.addWidget(scroll)
 
         self.theme_mgr.theme_changed.connect(self._refresh_current_info)
-
-        self._load_wallpaper_mode_state()
-
-    def _load_wallpaper_mode_state(self):
-        try:
-            config = self.wallpaper_engine.config_mgr.get_wallpaper_config()
-            enabled = self.wallpaper_engine.config_mgr.is_wallpaper_enabled()
-            text_only = self.wallpaper_engine.config_mgr.is_wallpaper_text_only()
-            mode = config.get("mode", "random")
-
-            if not enabled:
-                self.mode_off.setChecked(True)
-            elif text_only:
-                self.mode_text.setChecked(True)
-            elif mode == "custom":
-                self.mode_custom.setChecked(True)
-            else:
-                self.mode_random.setChecked(True)
-
-            self._update_ui_state()
-            self._update_wallpaper_preview()
-        except Exception as e:
-            logger.error(f"加载壁纸模式状态失败: {e}", exc_info=True)
-
-    def _update_ui_state(self):
-        is_custom = self.mode_custom.isChecked()
-        self.upload_custom_btn.setEnabled(is_custom)
-
-    def _update_wallpaper_preview(self):
-        try:
-            if self.mode_custom.isChecked():
-                from core.wallpaper_manager import WallpaperManager
-                items = WallpaperManager().list_wallpapers()
-                if items:
-                    first = items[0]
-                    pixmap = QPixmap(first.get("path", ""))
-                    if not pixmap.isNull():
-                        scaled = pixmap.scaled(240, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                        self.wallpaper_preview_label.setPixmap(scaled)
-                        self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: transparent;")
-                        self.wallpaper_status_label.setText(f"自定义壁纸（已导入 {len(items)} 张）")
-                        return
-                self.wallpaper_preview_label.setText("📤\n请导入自定义图片")
-                self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: #333; color: white; font-size: 20px;")
-                self.wallpaper_status_label.setText("未导入自定义壁纸")
-            elif self.mode_random.isChecked():
-                self.wallpaper_preview_label.setText("🎲\n随机切换")
-                self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: #333; color: white; font-size: 20px;")
-                self.wallpaper_status_label.setText("每天随机选择一种风格")
-            elif self.mode_text.isChecked() or self.mode_off.isChecked():
-                self.wallpaper_preview_label.setText("🖼️\n保持原有壁纸")
-                self.wallpaper_preview_label.setStyleSheet("border: 1px solid #aaa; background: #333; color: white; font-size: 20px;")
-                self.wallpaper_status_label.setText("使用原始壁纸背景")
-        except Exception as e:
-            logger.error(f"更新壁纸预览失败: {e}", exc_info=True)
-
-    def _apply_wallpaper_changes(self):
-        try:
-            is_off = self.mode_off.isChecked()
-            is_text = self.mode_text.isChecked()
-            is_random = self.mode_random.isChecked()
-            is_custom = self.mode_custom.isChecked()
-
-            mode = "random"
-            if is_custom:
-                mode = "custom"
-            elif is_random:
-                mode = "random"
-            else:
-                mode = "random"
-
-            enabled = not is_off
-            text_only = is_text
-
-            self.wallpaper_engine.config_mgr.set_wallpaper_enabled(enabled)
-            self.wallpaper_engine.config_mgr.set_wallpaper_text_only(text_only)
-            self.wallpaper_engine.config_mgr.set_wallpaper_mode(mode)
-
-            self.wallpaper_engine.last_date = ""
-            self.wallpaper_engine.used_indices = []
-            self.wallpaper_engine._save_state()
-            self.wallpaper_engine.mode = mode
-            self.wallpaper_engine._initialize_day()
-
-            course_name = self.main_window.class_name if self.main_window else "课表"
-            if self.main_window:
-                try:
-                    now = datetime.now()
-                    current_minutes = now.hour * 60 + now.minute
-
-                    if self.main_window.week > 5:
-                        course_name = "周末愉快 🎉"
-                    elif ScheduleManager.is_school_over(self.main_window.schedule_data, current_minutes):
-                        course_name = self.main_window.class_name
-                    else:
-                        status = ScheduleManager.get_current_course_status(
-                            self.main_window.schedule_data,
-                            self.main_window.week
-                        )
-                        current = status.get("current_course")
-                        next_course = status.get("next_course")
-
-                        if current:
-                            for cfg in self.main_window._course_time_configs_objs:
-                                btn = getattr(self.main_window, cfg.button_attr, None)
-                                if btn and btn.text() == current:
-                                    try:
-                                        h, m, s = map(int, cfg.end_time.split(":"))
-                                        end_minutes = h * 60 + m
-                                        if 0 <= end_minutes - current_minutes <= 15:
-                                            if next_course:
-                                                course_name = f"下节 {next_course}"
-                                            else:
-                                                course_name = f"{current}ing"
-                                        else:
-                                            course_name = f"{current}ing"
-                                    except Exception:
-                                        course_name = f"{current}ing"
-                                    break
-                            else:
-                                course_name = f"{current}ing"
-                        elif next_course:
-                            course_name = f"下节 {next_course}"
-                        else:
-                            course_name = self.main_window.class_name
-                except Exception as e:
-                    logger.error(f"获取课程名失败: {e}", exc_info=True)
-                    course_name = self.main_window.class_name
-
-            success = self.wallpaper_engine.get_next_wallpaper(course_name)
-            self._update_wallpaper_preview()
-
-            if success:
-                mode_desc = "关闭" if is_off else ("文字渲染" if is_text else ("自定义" if is_custom else "随机"))
-                logger.info(f"壁纸模式已更新：{mode_desc}")
-                QMessageBox.information(
-                    self,
-                    "成功",
-                    f"✅ 壁纸模式已更新！\n当前模式：{mode_desc}\n当前状态：{course_name}"
-                )
-            else:
-                logger.warning("壁纸更新失败")
-                QMessageBox.warning(
-                    self,
-                    "失败",
-                    "❌ 壁纸更新失败，请检查配置。"
-                )
-        except Exception as e:
-            logger.error(f"应用壁纸更改失败: {e}", exc_info=True)
-
-    def _upload_custom_wallpaper(self):
-        """导入/删除统一交给壁纸管理窗口，避免两处逻辑各写一份。"""
-        try:
-            from ui.wallpaper_import_window import open_wallpaper_window
-            open_wallpaper_window(self.main_window, owner=self)
-        except Exception as e:
-            logger.error(f"打开壁纸管理窗口失败: {e}", exc_info=True)
-            QMessageBox.warning(self, "错误", f"打开壁纸管理窗口失败：{e}")
 
     # ---------- 原有主题管理方法（保持不变，增加日志） ----------
     def _populate_list(self):
@@ -741,53 +609,149 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
         except Exception as e:
             logger.error(f"删除自定义主题失败: {e}", exc_info=True)
 
+    # ---------- 自定义配色辅助 ----------
+    def _fill_palette(self, colors: dict):
+        for key, value in (colors or {}).items():
+            if key in self.color_inputs:
+                self.color_inputs[key][0].setText(value)
+
+    def _on_palette_selected(self, index):
+        if index <= 0:
+            return
+        name = self.palette_combo.itemData(index)
+        for tpl_name, colors in PALETTE_TEMPLATES:
+            if tpl_name == name:
+                self._fill_palette(colors)
+                self.custom_name_edit.setText(name.split(" · ")[0])
+                break
+
+    def _random_light_palette(self):
+        """一键生成浅色配色：背景很浅、按钮/选中为同色系中浅色。"""
+        try:
+            base_hue = random.randint(0, 359)
+            def c(h, s, l):
+                return QColor.fromHsl(h % 360, s, l).name()
+            bg = c(base_hue, 60, 247)
+            normal_a = c(base_hue, 110, 205)
+            normal_b = c(base_hue, 95, 225)
+            accent_hue = (base_hue + random.choice([120, 180, 240])) % 360
+            active_a = c(accent_hue, 95, 210)
+            active_b = c(accent_hue, 80, 230)
+            secondary = c(base_hue, 50, 232)
+            self._fill_palette({
+                "background": bg, "normal_start": normal_a, "normal_end": normal_b,
+                "active1_start": active_a, "active1_end": active_b,
+                "secondary": secondary, "text": "#2C3E50",
+            })
+            self.custom_name_edit.setText(f"浅色 {base_hue}°")
+        except Exception as e:
+            logger.error(f"生成随机浅色失败: {e}", exc_info=True)
+
+    def _copy_current_palette(self):
+        try:
+            theme = self.theme_mgr.get_current_theme() or {}
+            self._fill_palette({
+                "background": theme.get("background", "#F5F7FA"),
+                "normal_start": theme.get("normal_start", "#CCCCCC"),
+                "normal_end": theme.get("normal_end", "#DDDDDD"),
+                "active1_start": theme.get("active1_start", "#AADDAA"),
+                "active1_end": theme.get("active1_end", "#BBDDBB"),
+                "secondary": theme.get("secondary", "#EEEEEE"),
+                "text": theme.get("text", "#2C3E50"),
+            })
+            self.custom_name_edit.setText(f"{theme.get('name', '当前配色')} 副本")
+        except Exception as e:
+            logger.error(f"复制当前配色失败: {e}", exc_info=True)
+
+    def _pick_color(self, key):
+        try:
+            edit = self.color_inputs[key][0]
+            color = QColorDialog.getColor(
+                QColor(edit.text().strip() or "#FFFFFF"), self, "选择颜色"
+            )
+            if color.isValid():
+                edit.setText(color.name())
+        except Exception as e:
+            logger.error(f"选择颜色失败: {e}", exc_info=True)
+
+    def _update_swatch(self, key, text):
+        try:
+            edit, swatch = self.color_inputs[key]
+            color = QColor(text.strip())
+            if color.isValid():
+                swatch.setStyleSheet(
+                    f"background: {color.name()}; border: 1px solid #666; border-radius: 5px;"
+                )
+            else:
+                swatch.setStyleSheet(
+                    "background: #ffffff; border: 1px solid #E74C3C; border-radius: 5px;"
+                )
+        except Exception:
+            pass
+
     def _add_custom_theme(self):
         try:
             colors = {}
-            for key, (edit, preview) in self.color_inputs.items():
+            labels = {
+                "background": "背景", "normal_start": "主按钮 A", "normal_end": "主按钮 B",
+                "active1_start": "选中 A", "active1_end": "选中 B",
+                "secondary": "辅助按钮", "text": "文字颜色",
+            }
+            for key, (edit, swatch) in self.color_inputs.items():
                 color_text = edit.text().strip()
                 if not color_text:
-                    QMessageBox.warning(self, "错误", f"请填写 {key} 的颜色值")
+                    QMessageBox.warning(self, "缺少颜色", f"请填写「{labels.get(key, key)}」。")
                     return
                 if not re.match(r'^#[0-9A-Fa-f]{6}$', color_text):
-                    QMessageBox.warning(self, "错误", f"{key} 的颜色格式不正确，应为 #RRGGBB")
+                    QMessageBox.warning(
+                        self, "颜色格式不对",
+                        f"「{labels.get(key, key)}」不是 #RRGGBB 格式。\n"
+                        "可以直接点右边的色块选颜色。"
+                    )
                     return
                 colors[key] = color_text
 
             name = self.custom_name_edit.text().strip()
             if not name:
-                name = f"自定义 {len(self.theme_mgr._custom_themes)+1}"
+                name = f"自定义 {len(self.theme_mgr._custom_themes) + 1}"
 
+            # hover/pressed 自动推导，用户不用填 11 个颜色
             theme = {
                 "name": name,
                 "is_custom": True,
                 "normal_start": colors["normal_start"],
                 "normal_end": colors["normal_end"],
-                "normal_hover": colors["normal_start"],
-                "normal_pressed": colors["normal_end"],
+                "normal_hover": colors["normal_end"],
+                "normal_pressed": _darken(colors["normal_start"], 0.18),
                 "active1_start": colors["active1_start"],
                 "active1_end": colors["active1_end"],
-                "active1_hover": colors["active1_start"],
-                "active1_pressed": colors["active1_end"],
-                "active2_start": colors["active2_start"],
-                "active2_end": colors["active2_end"],
-                "active2_hover": colors["active2_start"],
-                "active2_pressed": colors["active2_end"],
+                "active1_hover": colors["active1_end"],
+                "active1_pressed": _darken(colors["active1_start"], 0.18),
+                "active2_start": colors["active1_start"],
+                "active2_end": colors["active1_end"],
+                "active2_hover": colors["active1_end"],
+                "active2_pressed": _darken(colors["active1_start"], 0.18),
                 "secondary": colors["secondary"],
-                "secondary_hover": colors["secondary_hover"],
-                "secondary_pressed": colors["secondary_pressed"],
+                "secondary_hover": _darken(colors["secondary"], 0.10),
+                "secondary_pressed": _darken(colors["secondary"], 0.20),
                 "background": colors["background"],
-                "text": colors["text"]
+                "text": colors["text"],
             }
-            self.theme_mgr.add_custom_theme(theme)
+            index = self.theme_mgr.add_custom_theme(theme)
             self._populate_list()
-            new_index = len(self.theme_mgr._builtin_themes) + len(self.theme_mgr._custom_themes) - 1
-            self.list_widget.setCurrentRow(new_index)
+            self.list_widget.setCurrentRow(index)
             self._on_item_selected(self.list_widget.currentItem())
+            self._refresh_preview()
+            self.palette_combo.setCurrentIndex(0)
+            self.custom_name_edit.clear()
             logger.info(f"添加自定义主题：{name}")
-            QMessageBox.information(self, "成功", f"自定义主题 '{name}' 已添加！")
+            QMessageBox.information(
+                self, "已添加", f"自定义配色「{name}」已添加。\n"
+                "点左侧列表选中它，再点「设为当前配色」即可使用。"
+            )
         except Exception as e:
             logger.error(f"添加自定义主题失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "添加失败", f"添加自定义配色失败：{e}")
 
     def _on_font_weight_changed(self, index):
         try:
@@ -799,13 +763,17 @@ class ThemePreferencesWindow(QDialog, BaseWindow):
             logger.error(f"字体粗细修改失败: {e}", exc_info=True)
 
     def showEvent(self, event):
-        # 窗口复用/从壁纸管理窗口返回时，刷新模式与预览
         super().showEvent(event)
         try:
-            self.wallpaper_engine.styles_config = self.wallpaper_engine._load_all_styles()
-            self._load_wallpaper_mode_state()
-        except Exception as e:
-            logger.debug(f"刷新壁纸状态失败：{e}")
+            self.theme_mgr.theme_changed.connect(
+                self._refresh_current_info, Qt.UniqueConnection
+            )
+        except Exception:
+            pass
+        try:
+            self._refresh_current_info()
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         try:

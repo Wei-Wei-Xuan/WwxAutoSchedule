@@ -13,6 +13,24 @@ DEFAULT_LUNCH_START = 12 * 60 + 50   # 12:50
 DEFAULT_LUNCH_END = 13 * 60 + 40     # 13:40
 DEFAULT_SCHOOL_OVER = 17 * 60 + 30   # 17:30
 
+# ================= 晚自习默认时间（7.8 新增） =================
+# 与 course_time_configs 分开存：白天课程按 class_dir 的"上午/下午"位置映射，
+# 晚自习没有课程名映射，只用于显示当前/下一节晚自习和作业窗口。
+DEFAULT_EVENING_STUDY_CONFIGS = (
+    ("晚自习1", "button_evening_1", "18:50:00", "19:50:00"),
+    ("晚自习2", "button_evening_2", "20:00:00", "21:00:00"),
+    ("晚自习3", "button_evening_3", "21:00:00", "21:50:00"),
+)
+
+# ================= 横条窗口默认外观（7.8 新增） =================
+DEFAULT_TOPBAR_CONFIG = {
+    "height_percent": 5.5,   # 屏幕高度的百分比
+    "scale": 1.0,            # 按钮/字体整体缩放
+    "opacity": 0.90,         # 静止时不透明度
+    "hover_opacity": 0.72,   # 鼠标移上去时降低不透明度（学 ClassIsland）
+    "click_through": False,  # 鼠标穿透（开启后横条不可点击，用托盘图标恢复）
+}
+
 # ================= 默认数据配置 =================
 DEFAULT_COURSE_NAMES: Tuple[str, ...] = (
     "语文", "数学", "英语", "物理", "化学", "生物",

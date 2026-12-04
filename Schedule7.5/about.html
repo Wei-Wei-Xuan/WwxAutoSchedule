@@ -720,11 +720,11 @@
   <div class="bg-orbs"></div>
   <!-- 顶部 Hero -->
   <header class="hero">
-    <div class="hero-watermark" aria-hidden="true">v7.5</div>
+    <div class="hero-watermark" aria-hidden="true">v7.8</div>
     <h1 class="hero-title">Wwx 自动课表 · 开发历程</h1>
     <p class="hero-subtitle">HTML 我技术不太行，直白来说，整个这个介绍文档是 AI 写的，但是我敢说，每一段文字都是我亲手敲上去的。编程的过程本来就有许多的难忘经历与回忆，值得分享出来。</p>
     <div class="hero-badge-row">
-      <span class="ver-badge gray"><span class="dot"></span>13 个版本</span>
+      <span class="ver-badge gray"><span class="dot"></span>21 个版本</span>
       <span class="ver-badge purple"><span class="dot"></span>4 个阶段</span>
       <span class="ver-badge cyan"><span class="dot"></span>持续迭代</span>
     </div>
@@ -976,7 +976,7 @@
           <div class="stage-icon gold">🌟</div>
           <div class="stage-info">
             <div class="stage-title">里程碑</div>
-            <div class="stage-desc">v7.0 ~ v7.5 · 4 个版本 · 网络能力与自动更新重大迭代</div>
+            <div class="stage-desc">v7.0 ~ v7.8 · 7 个版本 · 网络能力、自动更新与班级日常</div>
           </div>
           <div class="stage-toggle">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
@@ -1018,6 +1018,30 @@
                 <div class="ver-badge gold"><span class="dot"></span>v7.5</div>
                 <h3 class="tl-title">远程日志、广播ACK与壁纸精简</h3>
                 <p class="tl-desc">这一部分倒算是养生了，远程日志的主体在 7.0 差不多搭建好，广播无非只是发送信息的方式不同。然后新增壁纸还是挺不错的，新增了太空风格和中国风格，我觉得emm还算好看吧？期待你们的反馈。现在代码应是突破10000+行数了，嗯，是的，真的很多了。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-7.6" data-version="v7.6">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold">
+                <div class="ver-badge gold"><span class="dot"></span>v7.6</div>
+                <h3 class="tl-title">GitHub 自动更新与壁纸管理</h3>
+                <p class="tl-desc">7.6 终于把"发一次版，教室里自己升级"这件事跑通了：GitHub Releases 查询 latest、资产接口 302 到 CDN、分段并发下载、SHA-256 校验，下载好只等下次开机静默安装。壁纸也从 Resource 里搬出了独立管理窗口，支持拖拽导入、按屏幕分辨率裁切。那段时间最深的体会是：网络不好的时候，程序一定要能体面地失败，而不是闪退。</p>
+              </div>
+            </article>
+            <article class="tl-item" id="ver-7.7" data-version="v7.7">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold">
+                <div class="ver-badge gold"><span class="dot"></span>v7.7</div>
+                <h3 class="tl-title">过渡版本：稳定性补课</h3>
+                <p class="tl-desc">7.7 是一个承上启下的过渡版本。主要把 7.6 留下的稳定性问题补上：手动检查更新的闪退兜底、日期与单双周的定时校准、换课只改到第一个同名课的老问题，还有设置窗口 25 秒自动关闭。它没有大张旗鼓的新功能，但很多 7.8 的东西都是从这一步开始铺路的。</p>
+              </div>
+            </article>
+            <article class="tl-item full-width milestone-card" id="ver-7.8" data-version="v7.8">
+              <div class="tl-dot gold"></div>
+              <div class="tl-card gold milestone-card">
+                <div class="ver-badge gold"><span class="dot"></span>v7.8</div>
+                <h3 class="tl-title">晚自习、作业与更懂班级的课表</h3>
+                <p class="tl-desc">7.8 是我目前最满意的一版。换课真正按"第几节"改，不再误伤同名课程；日期和单双周会随时间校准，校时改对日期后课表也跟着变；新增晚自习时间和晚自习/作业窗口，能看次日课程、登记当日作业、保存"小本_页"这种常用语；已过的课程不再灰掉，点它就能直接配作业。上午按钮可以真的切换课表日期，也支持"周三数学和周五英语只换本周"。自动关机重做成了纯关机时段，修好了"点添加没反应"；横版能调高度/透明度，还按 ClassIsland 的思路加了鼠标穿透。配色扩到 26 套浅色，新增调色板，自定义配色只填 7 个颜色。自动检查更新也缩到 30 分钟，静默下载，不打扰上课。</p>
               </div>
             </article>
           </div>
@@ -1103,6 +1127,15 @@
         </div>
         <div class="nav-item gold" data-target="ver-7.5">
           <div class="nav-dot gold"></div><span class="nav-ver">v7.5</span>
+        </div>
+        <div class="nav-item gold" data-target="ver-7.6">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.6</span>
+        </div>
+        <div class="nav-item gold" data-target="ver-7.7">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.7</span>
+        </div>
+        <div class="nav-item gold" data-target="ver-7.8">
+          <div class="nav-dot gold"></div><span class="nav-ver">v7.8</span>
         </div>
       </div>
     </aside>

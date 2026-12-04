@@ -1,14 +1,17 @@
 """
 ui/dialogs/swap_course_dialog.py
-替换课程对话框 - 选择星期几、要替换的课程、选择新课程名（下拉框）
-增加日志记录
+替换课程对话框 - 选择星期几、具体节次、新课程名（下拉框）
+
+7.8 修复：
+  * 补上 QFrame / QWidget 的 import（旧版点"替换课程"会 NameError 静默失败）；
+  * "要替换的课程"改成"第 N 节 · 课程名"，返回节次在班级列表里的绝对下标，
+    不再按课程名找第一个，避免一天两节语文时只改第一节。
 """
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QComboBox, QMessageBox
+    QComboBox, QMessageBox, QFrame, QWidget
 )
 from PyQt5.QtCore import Qt
-from PyQt5.QtGui import QFont
 
 from utils.logger import get_logger
 
@@ -16,7 +19,7 @@ logger = get_logger(__name__)
 
 
 class SwapCourseDialog(QDialog):
-    """替换课程对话框：选择星期几 → 选择课程 → 选择新名称（下拉框）"""
+    """替换课程对话框：选择星期几 → 选择具体节次 → 选择新名称"""
 
     def __init__(self, current_weekday: int, class_dir: dict, class_dir_even: dict,
                  is_even_week: bool, all_course_names: list, parent=None):
@@ -29,13 +32,14 @@ class SwapCourseDialog(QDialog):
         self.all_course_names = all_course_names
 
         self.result_weekday = current_weekday
+        self.result_index = -1
         self.result_old_course = ""
         self.result_new_course = ""
 
         self.setWindowTitle("🔄 替换课程")
         self.setModal(True)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
-        self.setFixedSize(480, 320)
+        self.setFixedSize(520, 350)
         self.setStyleSheet("""
             QDialog {
                 background-color: #f5f7fa;
@@ -46,15 +50,15 @@ class SwapCourseDialog(QDialog):
                 color: #2c3e50;
                 font-weight: bold;
             }
-            QComboBox, QLineEdit {
+            QComboBox {
                 font-size: 14px;
                 padding: 8px 12px;
                 border-radius: 6px;
                 border: 1px solid #bcc3cd;
-                min-height: 32px;
+                min-height: 34px;
                 background-color: white;
             }
-            QComboBox:focus, QLineEdit:focus {
+            QComboBox:focus {
                 border-color: #4a90d9;
             }
             QPushButton {
@@ -69,17 +73,11 @@ class SwapCourseDialog(QDialog):
             QPushButton:hover {
                 background-color: #357abd;
             }
-            QPushButton:last-child {
+            QPushButton#cancel {
                 background-color: #95a5a6;
             }
-            QPushButton:last-child:hover {
+            QPushButton#cancel:hover {
                 background-color: #7f8c8d;
-            }
-            QPushButton:first-child {
-                background-color: #27ae60;
-            }
-            QPushButton:first-child:hover {
-                background-color: #1e8449;
             }
             QFrame#title_frame {
                 background-color: #4a90d9;
@@ -93,7 +91,6 @@ class SwapCourseDialog(QDialog):
             }
         """)
 
-        # 标题区域
         title_frame = QFrame()
         title_frame.setObjectName("title_frame")
         title_layout = QHBoxLayout(title_frame)
@@ -110,50 +107,45 @@ class SwapCourseDialog(QDialog):
 
         content_widget = QWidget()
         content_layout = QVBoxLayout(content_widget)
-        content_layout.setContentsMargins(25, 25, 25, 25)
-        content_layout.setSpacing(18)
+        content_layout.setContentsMargins(25, 22, 25, 22)
+        content_layout.setSpacing(16)
 
-        # 星期几选择
         row1 = QHBoxLayout()
-        row1.addWidget(QLabel("📅 选择星期："))
+        row1.addWidget(QLabel("📅 星期："))
         self.weekday_combo = QComboBox()
         weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
         self.weekday_combo.addItems(weekdays)
-        self.weekday_combo.setCurrentIndex(current_weekday - 1)
+        self.weekday_combo.setCurrentIndex(max(0, min(6, current_weekday - 1)))
         row1.addWidget(self.weekday_combo)
         row1.addStretch()
         content_layout.addLayout(row1)
 
-        # 课程选择
         row2 = QHBoxLayout()
-        row2.addWidget(QLabel("📖 要替换的课程："))
+        row2.addWidget(QLabel("📖 要替换的节次："))
         self.course_combo = QComboBox()
         self._update_course_list(current_weekday)
         row2.addWidget(self.course_combo)
         row2.addStretch()
         content_layout.addLayout(row2)
 
-        # 新课程名选择（下拉框）
         row3 = QHBoxLayout()
         row3.addWidget(QLabel("🔄 替换为："))
         self.new_course_combo = QComboBox()
         filtered_courses = [c for c in all_course_names if c and c.strip()]
         self.new_course_combo.addItems(filtered_courses)
-        if filtered_courses:
-            self.new_course_combo.setCurrentIndex(0)
         row3.addWidget(self.new_course_combo)
         row3.addStretch()
         content_layout.addLayout(row3)
 
-        # 提示
-        hint = QLabel("💡 选择新课程后，点击「确认替换」生效。")
+        hint = QLabel("💡 按你选中的具体节次替换，同名课程不会被误改；只改课表数据。")
         hint.setStyleSheet("color: #7f8c8d; font-size: 12px; font-weight: normal;")
+        hint.setWordWrap(True)
         content_layout.addWidget(hint)
 
-        # 按钮
         btn_layout = QHBoxLayout()
         btn_ok = QPushButton("✅ 确认替换")
         btn_cancel = QPushButton("取消")
+        btn_cancel.setObjectName("cancel")
         btn_layout.addStretch()
         btn_layout.addWidget(btn_ok)
         btn_layout.addWidget(btn_cancel)
@@ -161,7 +153,6 @@ class SwapCourseDialog(QDialog):
 
         main_layout.addWidget(content_widget)
 
-        # 信号连接
         self.weekday_combo.currentIndexChanged.connect(self._on_weekday_changed)
         btn_ok.clicked.connect(self._on_ok)
         btn_cancel.clicked.connect(self.reject)
@@ -173,38 +164,59 @@ class SwapCourseDialog(QDialog):
             class_list = self.class_dir.get(weekday, [])
         return class_list
 
-    def _get_courses(self, weekday: int) -> list:
+    def _get_periods(self, weekday: int) -> list:
+        """返回 [(绝对下标, '第N节 · 课程名'), ...]，只列真实课程。"""
         class_list = self._get_class_list(weekday)
-        return [c for c in class_list if c not in ["上午", "下午", ""]]
+        periods = []
+        course_no = 0
+        for pos, course in enumerate(class_list):
+            if course in ("上午", "下午", ""):
+                continue
+            if pos == 0:
+                label = f"早读 · {course}"
+            else:
+                course_no += 1
+                label = f"第{course_no}节 · {course}"
+            periods.append((pos, label))
+        return periods
 
     def _update_course_list(self, weekday: int):
         self.course_combo.clear()
-        courses = self._get_courses(weekday)
-        if not courses:
-            courses = ["(无课程)"]
-        self.course_combo.addItems(courses)
+        periods = self._get_periods(weekday)
+        if not periods:
+            self.course_combo.addItem("(无课程)", -1)
+            return
+        for pos, label in periods:
+            self.course_combo.addItem(label, pos)
+        self.course_combo.setCurrentIndex(0)
 
     def _on_weekday_changed(self, index: int):
-        weekday = index + 1
-        self._update_course_list(weekday)
+        self._update_course_list(index + 1)
 
     def _on_ok(self):
         weekday = self.weekday_combo.currentIndex() + 1
-        old_course = self.course_combo.currentText()
+        pos = self.course_combo.currentData()
         new_course = self.new_course_combo.currentText()
 
-        if old_course == "(无课程)":
+        if pos is None or pos < 0:
             QMessageBox.warning(self, "提示", "该天没有课程可替换")
             return
+        class_list = self._get_class_list(weekday)
+        if pos >= len(class_list):
+            QMessageBox.warning(self, "提示", "节次数据异常，请重新打开窗口")
+            return
+        old_course = class_list[pos]
         if old_course == new_course:
             QMessageBox.warning(self, "提示", "新旧课程名相同，无需替换")
             return
 
         self.result_weekday = weekday
+        self.result_index = pos
         self.result_old_course = old_course
         self.result_new_course = new_course
-        logger.info(f"替换课程：星期{weekday}，{old_course} -> {new_course}")
+        logger.info(f"替换课程：星期{weekday} 下标{pos}，{old_course} -> {new_course}")
         self.accept()
 
     def get_result(self) -> tuple:
-        return self.result_weekday, self.result_old_course, self.result_new_course
+        return (self.result_weekday, self.result_index,
+                self.result_old_course, self.result_new_course)

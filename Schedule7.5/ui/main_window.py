@@ -23,7 +23,9 @@ from PyQt5.QtGui import QFont, QIcon
 
 from ui.base_window import BaseWindow
 from ui.theme_manager import ThemeManager
-from ui.dialogs import SwitchWeekdayDialog, SwapCourseDialog, TomorrowScheduleDialog
+from ui.dialogs import (
+    SwitchWeekdayDialog, SwapCourseDialog, SwapWithDayDialog, TomorrowScheduleDialog,
+)
 from core.schedule_manager import ScheduleManager
 from core.config_manager import ConfigManager
 from core.wallpaper_engine import WallpaperEngine
@@ -100,6 +102,7 @@ class MainWindow(QMainWindow, BaseWindow):
             self._custom_week = self.week
 
         self.is_even_week = ScheduleManager.calc_is_even_week(self.schedule_data)
+        self._actual_week = datetime.now().isocalendar()[2]
 
         # ========== 叠加"仅当天"的换课覆盖（当天内重启仍然有效） ==========
         self._apply_daily_changes()
@@ -115,6 +118,8 @@ class MainWindow(QMainWindow, BaseWindow):
 
         self.is_maximized = False
         self._is_flashing = False
+        self.current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.current_time_ = self.current_time.split(" ")[1]
 
         # ========== 自适应参数 ==========
         self.word_size = 45
@@ -168,7 +173,7 @@ class MainWindow(QMainWindow, BaseWindow):
 
     # ----------------- UI初始化 -----------------
     def _init_module(self):
-        self.setWindowTitle('Wwx 自动课表7.0')
+        self.setWindowTitle('Wwx 自动课表7.8')
         self.setWindowIcon(QIcon(self._get_resource_path('icon.ico')))
         self.setStyleSheet(self.theme_manager.get_background_style())
         self.setWindowOpacity(1.0)
@@ -184,7 +189,7 @@ class MainWindow(QMainWindow, BaseWindow):
         self.title_layout.setContentsMargins(5, 0, 5, 0)
         self.title_layout.setSpacing(5)
 
-        self.title_label = QLabel("Wwx 自动课表7.0")
+        self.title_label = QLabel("Wwx 自动课表7.8")
         self.title_label.setStyleSheet(self.theme_manager.get_title_label_style())
         self.title_layout.addWidget(self.title_label)
 
@@ -376,7 +381,8 @@ class MainWindow(QMainWindow, BaseWindow):
             def get_direction(row):
                 return (0, 0, 1, 1) if row % 2 == 0 else (1, 0, 0, 1)
 
-            def create_course_btn(text, style, font, click_func, direction, variant):
+            def create_course_btn(text, style, font, click_func, direction, variant,
+                                  period_idx=None, class_pos=None):
                 btn = QPushButton(text if text else " ")
                 btn.setStyleSheet(style)
                 btn.setFont(font)
@@ -385,6 +391,16 @@ class MainWindow(QMainWindow, BaseWindow):
                 btn.direction = direction
                 btn.active_variant = variant
                 btn.full_text = text
+                # 7.8：把"这是第几节 / 对应班级列表第几个位置"钉在按钮上，
+                # 改课时按位置改，不再按课程名找第一个。
+                btn.period_idx = period_idx
+                btn.class_list_pos = class_pos
+                btn.weekday = self.week
+                btn.period_cfg = (
+                    self._course_time_configs_objs[period_idx]
+                    if period_idx is not None and 0 <= period_idx < len(self._course_time_configs_objs)
+                    else None
+                )
                 return btn
 
             row = 1
@@ -397,7 +413,9 @@ class MainWindow(QMainWindow, BaseWindow):
                 normal_btn_font,
                 self._change_but_name,
                 dir_,
-                1
+                1,
+                period_idx=0,
+                class_pos=0,
             )
             self.grid_layout.addWidget(self.button_zaodu, row, 0)
             row += 1
@@ -421,7 +439,9 @@ class MainWindow(QMainWindow, BaseWindow):
                     normal_btn_font,
                     self._change_but_name,
                     dir_,
-                    1
+                    1,
+                    period_idx=i + 1,
+                    class_pos=am_idx + i + 1,
                 )
                 setattr(self, f"button_{i + 1}", btn)
                 self.grid_layout.addWidget(btn, row, 0)
@@ -445,7 +465,9 @@ class MainWindow(QMainWindow, BaseWindow):
                     normal_btn_font,
                     self._change_but_name,
                     dir_,
-                    1
+                    1,
+                    period_idx=self.am_count + i + 1,
+                    class_pos=pm_idx + i + 1,
                 )
                 setattr(self, f"button_{self.am_count + i + 1}", btn)
                 self.grid_layout.addWidget(btn, row, 0)
@@ -561,17 +583,17 @@ class MainWindow(QMainWindow, BaseWindow):
                 }
             """)
 
-            action_switch = QAction("📅 切换星期（仅查看）", self)
+            action_switch = QAction("📅 切换课表日期（立即生效）", self)
             action_switch.triggered.connect(self._switch_weekday)
             menu.addAction(action_switch)
 
-            action_swap = QAction("🔄 替换课程（修改数据）", self)
+            action_swap = QAction("🔁 本周调课（两天互换，仅本周）", self)
             action_swap.triggered.connect(self._replace_course)
             menu.addAction(action_swap)
 
-            action_tomorrow = QAction("📅 查看明日课表", self)
-            action_tomorrow.triggered.connect(self._view_tomorrow)
-            menu.addAction(action_tomorrow)
+            action_homework = QAction("📝 查看今日作业 / 次日课程", self)
+            action_homework.triggered.connect(self._open_homework)
+            menu.addAction(action_homework)
 
             menu.exec_(self.button_am.mapToGlobal(self.button_am.rect().bottomLeft()))
         except Exception as e:
@@ -585,48 +607,81 @@ class MainWindow(QMainWindow, BaseWindow):
                 if new_weekday != self.week:
                     ConfigManager().set_display_week_override(new_weekday)
                     self.week = new_weekday
+                    self._is_custom_week = True
+                    self._custom_week = new_weekday
                     self._reload_current_day_schedule()
-                    logger.info(f"切换星期至：{new_weekday}")
+                    self.refresh_wallpaper_now(force=True)
+                    logger.info(f"切换课表日期至：{new_weekday}")
         except Exception as e:
             logger.error(f"切换星期失败: {e}", exc_info=True)
 
     def _replace_course(self):
+        """上午菜单：本周调课（两天互换），只改本周视图，不写课表文件。"""
         try:
-            dialog = SwapCourseDialog(
+            dialog = SwapWithDayDialog(
                 self.week,
                 self.class_dir,
                 self.class_dir_even,
                 self.is_even_week,
-                self.all_class_name_list,
-                self
+                parent=self,
             )
             if dialog.exec_() == QDialog.Accepted:
-                weekday, old_course, new_course = dialog.get_result()
-                self._swap_course(weekday, old_course, new_course)
-                self._reload_current_day_schedule()
+                result = dialog.get_result()
+                if result:
+                    self._apply_weekly_swap(*result)
         except Exception as e:
-            logger.error(f"替换课程失败: {e}", exc_info=True)
+            logger.error(f"本周调课失败: {e}", exc_info=True)
 
-    def _swap_course(self, weekday_idx, old_course, new_course):
+    def _apply_weekly_swap(self, src_wd, src_pos, src_course, dst_wd, dst_pos, dst_course):
+        try:
+            # 视图先换，再写本周覆盖（重启后也能恢复）
+            target = self.class_dir_even if self.is_even_week else self.class_dir
+            src_list = target.get(src_wd) or []
+            dst_list = target.get(dst_wd) or []
+            if src_pos < len(src_list):
+                src_list[src_pos] = dst_course
+            if dst_pos < len(dst_list):
+                dst_list[dst_pos] = src_course
+
+            mgr = ConfigManager()
+            mgr.add_weekly_change(src_wd, src_course, dst_course,
+                                  self.is_even_week, index=src_pos)
+            mgr.add_weekly_change(dst_wd, dst_course, src_course,
+                                  self.is_even_week, index=dst_pos)
+
+            self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
+            if self.class_dir_even:
+                self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
+
+            self._reload_current_day_schedule()
+            self.refresh_wallpaper_now(force=True)
+            QMessageBox.information(
+                self, "本周调课成功",
+                f"已把 {self.week_name_of(src_wd)} 的「{src_course}」和 "
+                f"{self.week_name_of(dst_wd)} 的「{dst_course}」互换。\n"
+                "只持续本周，下周自动恢复。"
+            )
+        except Exception as e:
+            logger.error(f"本周调课应用失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "调课失败", f"调课没有保存成功：{e}")
+
+    @staticmethod
+    def week_name_of(weekday):
+        names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        return names[weekday - 1] if 1 <= weekday <= 7 else f"星期{weekday}"
+
+    def _swap_course(self, weekday_idx, old_course, new_course, index=None):
         try:
             if weekday_idx in self.class_dir:
-                day_list = self.class_dir[weekday_idx]
-                for i in range(len(day_list)):
-                    if day_list[i] == old_course:
-                        day_list[i] = new_course
-                        break
+                self._replace_at(self.class_dir[weekday_idx], old_course, new_course, index)
 
             if weekday_idx in self.class_dir_even:
-                day_list = self.class_dir_even[weekday_idx]
-                for i in range(len(day_list)):
-                    if day_list[i] == old_course:
-                        day_list[i] = new_course
-                        break
+                self._replace_at(self.class_dir_even[weekday_idx], old_course, new_course, index)
 
             # 该路径属于"永久修改"，基线同步更新，否则随后保存时会被基线覆盖丢失
             for base in (self._base_class_dir, self._base_class_dir_even):
                 if weekday_idx in base:
-                    self._replace_in_list(base[weekday_idx], old_course, new_course)
+                    self._replace_at(base[weekday_idx], old_course, new_course, index)
 
             self._save_current_schedule()
 
@@ -634,11 +689,7 @@ class MainWindow(QMainWindow, BaseWindow):
             if self.class_dir_even:
                 self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
 
-            status = ScheduleManager.get_current_course_status(self.schedule_data, self.week)
-            if not status.get("current_course"):
-                next_course = status.get("next_course")
-                if next_course:
-                    self.wallpaper_engine.get_next_wallpaper(next_course)
+            self.refresh_wallpaper_now(force=True)
 
             weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
             logger.info(f"已成功将{weekdays[weekday_idx - 1]}的「{old_course}」替换为「{new_course}」")
@@ -650,21 +701,21 @@ class MainWindow(QMainWindow, BaseWindow):
         except Exception as e:
             logger.error(f"交换课程失败: {e}", exc_info=True)
 
-    def _view_tomorrow(self):
+    def _open_homework(self):
         try:
-            dialog = TomorrowScheduleDialog(
-                self.week,
-                self.class_dir,
-                self.class_dir_even,
-                self.is_even_week,
-                self
-            )
-            if dialog.exec_() == QDialog.Accepted:
-                ConfigManager().clear_display_week_override()
-                self.week = datetime.now().isocalendar()[2]
-                self._reload_current_day_schedule()
+            from ui.homework_window import open_homework_window
+            open_homework_window(self, owner=self)
         except Exception as e:
-            logger.error(f"查看明日课表失败: {e}", exc_info=True)
+            logger.error(f"打开作业窗口失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "打开失败", f"无法打开作业窗口：{e}")
+
+    def _open_homework_for_subject(self, subject):
+        try:
+            from ui.homework_window import open_homework_window
+            open_homework_window(self, focus_subject=subject, owner=self)
+        except Exception as e:
+            logger.error(f"打开 {subject} 作业失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "打开失败", f"无法打开作业窗口：{e}")
 
     # ----------------- 下午按钮：随机换色 -----------------
     def for_pm(self):
@@ -689,11 +740,20 @@ class MainWindow(QMainWindow, BaseWindow):
                 btn = getattr(self, btn_attr, None)
                 if btn:
                     direction = getattr(btn, 'direction', (0, 0, 1, 1))
-                    if btn.isEnabled():
-                        btn.setStyleSheet(self.theme_manager.get_normal_btn_style(direction))
-                    else:
-                        variant = getattr(btn, 'active_variant', 1)
+                    variant = getattr(btn, 'active_variant', 1)
+                    started = getattr(btn, "is_past", False)
+                    cfg = getattr(btn, "period_cfg", None)
+                    if not started and cfg is not None:
+                        try:
+                            now = datetime.now()
+                            h, m = map(int, cfg.start_time.split(":")[:2])
+                            started = now.hour * 60 + now.minute >= h * 60 + m
+                        except Exception:
+                            started = False
+                    if started:
                         btn.setStyleSheet(self.theme_manager.get_active_btn_style(direction, variant))
+                    else:
+                        btn.setStyleSheet(self.theme_manager.get_normal_btn_style(direction))
 
             if hasattr(self, 'button_am') and self.button_am:
                 self.button_am.setStyleSheet(self.theme_manager.get_am_pm_btn_style())
@@ -706,10 +766,27 @@ class MainWindow(QMainWindow, BaseWindow):
             logger.error(f"刷新样式失败: {e}", exc_info=True)
 
     # ----------------- 换课（点击按钮换课，下拉框选择） -----------------
+    def _is_past_period(self, button) -> bool:
+        """这节课是否已经结束（已过课程点击 = 配作业，而不是换课）。"""
+        try:
+            cfg = getattr(button, "period_cfg", None)
+            if cfg is None:
+                return False
+            now = datetime.now()
+            end_h, end_m = map(int, cfg.end_time.split(":")[:2])
+            return now.hour * 60 + now.minute > end_h * 60 + end_m
+        except Exception:
+            return False
+
     def _change_but_name(self, button):
         try:
             old_text = button.full_text if hasattr(button, 'full_text') else button.text()
             if not old_text or old_text == " ":
+                return
+
+            # 已过课程：不再换课，直接打开该科的当日作业配置
+            if self._is_past_period(button):
+                self._open_homework_for_subject(old_text)
                 return
 
             course_list = self.all_class_name_list[:]
@@ -722,7 +799,7 @@ class MainWindow(QMainWindow, BaseWindow):
 
             # 15 秒无操作自动关闭：避免误触后窗口一直挡在屏幕中央
             input_dialog = QInputDialog(self)
-            input_dialog.setWindowTitle("改课了吗？")
+            input_dialog.setWindowTitle(f"修改 {self.week_name()} 第 {button.period_idx} 节")
             input_dialog.setLabelText("请选择新的课程：")
             input_dialog.setComboBoxItems(course_list)
             input_dialog.setComboBoxEditable(False)
@@ -737,6 +814,7 @@ class MainWindow(QMainWindow, BaseWindow):
                 return
 
             weekday = self.week
+            class_pos = getattr(button, "class_list_pos", None)
             msg_box = QMessageBox(self)
             msg_box.setWindowTitle("换课范围")
             msg_box.setText("请选择换课范围：")
@@ -748,55 +826,77 @@ class MainWindow(QMainWindow, BaseWindow):
 
             clicked = msg_box.clickedButton()
             if clicked == btn_today:
-                self._replace_course_scope(weekday, old_text, change_name, scope="today_only")
+                self._replace_course_scope(
+                    weekday, old_text, change_name, scope="today_only", index=class_pos
+                )
             elif clicked == btn_all:
-                self._replace_course_scope(weekday, old_text, change_name, scope="all_weeks")
+                self._replace_course_scope(
+                    weekday, old_text, change_name, scope="all_weeks", index=class_pos
+                )
             else:
                 return
 
             button.setText(change_name)
             button.full_text = change_name
+            self.refresh_wallpaper_now(force=True)
         except Exception as e:
             logger.error(f"修改课程名失败: {e}", exc_info=True)
 
-    def _replace_course_scope(self, weekday, old_name, new_name, scope="today_only"):
+    def week_name(self):
+        names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        return names[self.week - 1] if 1 <= self.week <= 7 else f"星期{self.week}"
+
+    def _replace_at(self, day_list, old_name, new_name, index=None):
+        """按位置替换；没有位置信息时才退回"第一个同名课"（兼容旧覆盖记录）。"""
+        if not isinstance(day_list, list):
+            return False
+        if index is not None and 0 <= index < len(day_list):
+            if day_list[index] == old_name or day_list[index] not in ("上午", "下午"):
+                day_list[index] = new_name
+                return True
+            return False
+        for i, value in enumerate(day_list):
+            if value == old_name:
+                day_list[i] = new_name
+                return True
+        return False
+
+    def _replace_course_scope(self, weekday, old_name, new_name,
+                              scope="today_only", index=None):
         try:
             if scope == "today_only":
                 # 只改"视图"（今天看到的画面），并把改动记进 config.json 的当日覆盖。
                 # 绝不写课表文件 —— 这就是"下周自动恢复原课程"的关键。
                 target = self.class_dir_even if self.is_even_week else self.class_dir
                 if weekday in target:
-                    self._replace_in_list(target[weekday], old_name, new_name)
+                    self._replace_at(target[weekday], old_name, new_name, index)
                 elif weekday in self.class_dir:
-                    self._replace_in_list(self.class_dir[weekday], old_name, new_name)
+                    self._replace_at(self.class_dir[weekday], old_name, new_name, index)
                 ConfigManager().add_daily_change(
-                    weekday, old_name, new_name, self.is_even_week
+                    weekday, old_name, new_name, self.is_even_week, index=index
                 )
             elif scope == "all_weeks":
                 # 基线 + 视图一起改，然后落盘（永久生效）
                 for day_map in (self.class_dir, self.class_dir_even,
                                 self._base_class_dir, self._base_class_dir_even):
                     if weekday in day_map:
-                        self._replace_in_list(day_map[weekday], old_name, new_name)
+                        self._replace_at(day_map[weekday], old_name, new_name, index)
                 self._save_current_schedule()
 
             self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
             if self.class_dir_even:
                 self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
 
-            status = ScheduleManager.get_current_course_status(self.schedule_data, self.week)
-            if not status.get("current_course"):
-                next_course = status.get("next_course")
-                if next_course:
-                    self.wallpaper_engine.get_next_wallpaper(next_course)
-            logger.info(f"替换课程范围：{scope}，{old_name} -> {new_name}")
+            self.refresh_wallpaper_now(force=True)
+            logger.info(f"替换课程范围：{scope}，{old_name} -> {new_name}（index={index}）")
         except Exception as e:
             logger.error(f"替换课程范围失败: {e}", exc_info=True)
 
     def _apply_daily_changes(self):
         """把 config.json 里"今天"的换课覆盖叠加到视图上（不动基线）。"""
         try:
-            changes = ConfigManager().get_daily_changes()
+            mgr = ConfigManager()
+            changes = mgr.get_daily_changes() + mgr.get_weekly_changes()
             for ch in changes:
                 try:
                     wd = int(ch.get("weekday", 0))
@@ -804,43 +904,66 @@ class MainWindow(QMainWindow, BaseWindow):
                     new_name = ch.get("new", "")
                     if not wd or not old_name or not new_name:
                         continue
+                    index = ch.get("index")
+                    index = int(index) if index is not None else None
                     target = self.class_dir_even if ch.get("even") else self.class_dir
                     if wd in target:
-                        self._replace_in_list(target[wd], old_name, new_name)
+                        self._replace_at(target[wd], old_name, new_name, index)
                     elif wd in self.class_dir:
-                        self._replace_in_list(self.class_dir[wd], old_name, new_name)
+                        self._replace_at(self.class_dir[wd], old_name, new_name, index)
                 except Exception as item_err:
-                    logger.warning(f"应用当日覆盖条目失败: {ch}, {item_err}")
+                    logger.warning(f"应用换课覆盖条目失败: {ch}, {item_err}")
             if changes:
-                logger.info(f"已应用当日换课覆盖 {len(changes)} 条（仅今日有效）")
+                logger.info(f"已应用当日/本周换课覆盖 {len(changes)} 条")
         except Exception as e:
-            logger.error(f"应用当日换课覆盖失败: {e}", exc_info=True)
+            logger.error(f"应用换课覆盖失败: {e}", exc_info=True)
 
     def _check_day_rollover(self):
-        """跨天检测：日期一变，昨天的覆盖立即作废，回到课表基线。"""
+        """日期/单双周定时校准：跨天、校时改正日期、周数变化都会重算。"""
         try:
-            today = datetime.now().date()
-            if today == getattr(self, "_today_marker", today):
+            now = datetime.now()
+            today = now.date()
+            old_date = getattr(self, "_today_marker", None)
+            date_changed = old_date is not None and today != old_date
+            week = now.isocalendar()[2]
+            week_changed = week != getattr(self, "_actual_week", week)
+            self._actual_week = week
+            new_even = ScheduleManager.calc_is_even_week(self.schedule_data, today)
+            even_changed = new_even != getattr(self, "is_even_week", new_even)
+
+            if not (date_changed or week_changed or even_changed):
                 return
+
             self._today_marker = today
-            ConfigManager().clear_daily_changes()
+            mgr = ConfigManager()
+            if date_changed:
+                # 新的一天：昨天"仅当天"的覆盖作废；本周覆盖保留到跨周
+                mgr.clear_daily_changes()
+                mgr.clear_weekly_changes_if_needed()
+                # 手动切换的"今天看哪天"只对当天有效，跨天自动回真实日期
+                mgr.clear_display_week_override()
+                self._is_custom_week = False
+                self.week = week
+                self._custom_week = week
+                logger.info(f"检测到日期变化：{old_date} → {today}，已重算星期/单双周")
+            elif week_changed and not getattr(self, "_is_custom_week", False):
+                self.week = week
+
+            self.is_even_week = new_even
             self.class_dir = {k: list(v) for k, v in self._base_class_dir.items()}
             self.class_dir_even = {k: list(v) for k, v in self._base_class_dir_even.items()}
+            self._apply_daily_changes()
             self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
             if self.class_dir_even:
                 self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
-            ConfigManager().clear_display_week_override()
-            self.week = datetime.now().isocalendar()[2]
             self._reload_current_day_schedule()
-            logger.info("检测到跨天：已清除昨日换课覆盖，恢复今日课表")
+            self.refresh_wallpaper_now(force=True)
         except Exception as e:
-            logger.error(f"跨天处理失败: {e}", exc_info=True)
+            logger.error(f"日期校准失败: {e}", exc_info=True)
 
     def _replace_in_list(self, day_list, old_name, new_name):
-        for i in range(len(day_list)):
-            if day_list[i] == old_name:
-                day_list[i] = new_name
-                break
+        """兼容旧代码；新代码请用 _replace_at(..., index)。"""
+        return self._replace_at(day_list, old_name, new_name, None)
 
     def _save_current_schedule(self):
         try:
@@ -937,29 +1060,29 @@ class MainWindow(QMainWindow, BaseWindow):
             if self.week > 5:
                 return "周末愉快 🎉"
 
-            if ScheduleManager.is_school_over(self.schedule_data, current_minutes):
-                return self.class_name
-
-            status = ScheduleManager.get_current_course_status(self.schedule_data, self.week)
+            status = ScheduleManager.get_current_course_status(
+                self.schedule_data, self.week, now=now
+            )
             current_course = status.get("current_course")
             next_course = status.get("next_course")
+            period_type = status.get("period_type")
 
             if current_course:
-                for cfg in self._course_time_configs_objs:
-                    btn = getattr(self, cfg.button_attr, None)
-                    if btn and btn.text() == current_course:
-                        try:
-                            h, m, _ = map(int, cfg.end_time.split(":"))
-                            end_minutes = h * 60 + m
-                            mins_to_end = end_minutes - current_minutes
-                            if 0 <= mins_to_end <= 15:
-                                if next_course:
-                                    return f"下节 {next_course}"
-                                else:
-                                    return f"{current_course}ing"
-                        except Exception:
-                            pass
-                        break
+                # 晚自习不按"第几节"判断下课倒计时，统一显示"晚自习ing"
+                if period_type == "evening":
+                    return f"{current_course}ing"
+                # 用状态算法返回的节次下标取结束时间，不再按课程名匹配
+                # （同名课程一天多节时，旧逻辑会错拿第一节的结束时间）
+                period_idx = status.get("current_period_idx")
+                if period_idx is not None and 0 <= period_idx < len(self._course_time_configs_objs):
+                    cfg = self._course_time_configs_objs[period_idx]
+                    try:
+                        h, m, _ = map(int, cfg.end_time.split(":"))
+                        mins_to_end = h * 60 + m - current_minutes
+                        if 0 <= mins_to_end <= 15:
+                            return f"下节 {next_course}" if next_course else f"{current_course}ing"
+                    except Exception:
+                        pass
                 return f"{current_course}ing"
 
             if next_course:
@@ -970,20 +1093,32 @@ class MainWindow(QMainWindow, BaseWindow):
             logger.error(f"生成壁纸文字失败: {e}", exc_info=True)
             return self.class_name
 
+    def refresh_wallpaper_now(self, force=False):
+        """课程/日期/星期变化后立刻按最新状态重算壁纸，不等下一秒定时器。"""
+        try:
+            text = self._get_wallpaper_text()
+            if force or text != self.last_wallpaper_text:
+                self.last_wallpaper_text = text
+                self.wallpaper_engine.get_next_wallpaper(text)
+                logger.debug(f"壁纸已刷新：{text}")
+        except Exception as e:
+            logger.error(f"刷新壁纸失败: {e}", exc_info=True)
+
     # ----------------- 时间调度 -----------------
     def update_time(self):
         try:
-            self.current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now = datetime.now()
+            self.current_time = now.strftime("%Y-%m-%d %H:%M:%S")
             self.current_time_ = self.current_time.split(" ")[1]
+
+            # 每秒顺手检查日期：系统校时把日期改对后，1 秒内就会重算星期/单双周
+            if now.date() != getattr(self, "_today_marker", None):
+                self._check_day_rollover()
 
             if self.week <= 5:
                 self.time_label.setText(self.current_time_)
 
-            wallpaper_text = self._get_wallpaper_text()
-            if wallpaper_text != self.last_wallpaper_text:
-                self.last_wallpaper_text = wallpaper_text
-                self.wallpaper_engine.get_next_wallpaper(wallpaper_text)
-                logger.debug(f"壁纸文字变化：{wallpaper_text}")
+            self.refresh_wallpaper_now()
 
             if self.week <= 5:
                 self._check_time()
@@ -999,14 +1134,24 @@ class MainWindow(QMainWindow, BaseWindow):
             return self.class_name
 
     def time_to_seconds(self, time_str):
-        h, m, s = map(int, time_str.split(":"))
-        return h * 3600 + m * 60 + s
+        if not time_str:
+            return -1
+        try:
+            h, m, s = map(int, str(time_str).split(":"))
+            return h * 3600 + m * 60 + s
+        except (ValueError, TypeError):
+            return -1
 
     def compare_time(self, current_str, compare_str):
         return self.time_to_seconds(current_str) > self.time_to_seconds(compare_str)
 
     def compare_dagai_time(self, current, compare):
-        return int(current.replace(":", "")[:-2]) == int(compare.replace(":", "")[:-2])
+        if not current or not compare:
+            return False
+        try:
+            return int(current.replace(":", "")[:-2]) == int(compare.replace(":", "")[:-2])
+        except (ValueError, TypeError):
+            return False
 
     def _check_time(self):
         try:
@@ -1028,13 +1173,17 @@ class MainWindow(QMainWindow, BaseWindow):
                         QTimer.singleShot(60 * 1000, self.wait_for_next_maximize)
 
                 if self.compare_time(self.current_time_, config.start_time):
+                    # 7.8：已开始/已过的课程保持高亮，但不再禁用 ——
+                    # 点击它进入"配当日作业"，不再是换课。
                     btn.setStyleSheet(self.theme_manager.get_active_btn_style(direction, variant))
                     btn.setFont(self.theme_manager.get_font(self.word_size))
-                    btn.setEnabled(False)
+                    btn.setEnabled(True)
+                    btn.is_past = getattr(btn, "is_past", False) or self._is_past_period(btn)
                 else:
                     btn.setStyleSheet(self.theme_manager.get_normal_btn_style(direction))
                     btn.setFont(self.theme_manager.get_font(self.word_size))
                     btn.setEnabled(True)
+                    btn.is_past = False
         except Exception as e:
             logger.error(f"课程时间检查失败: {e}", exc_info=True)
 

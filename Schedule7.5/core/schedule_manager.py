@@ -91,15 +91,16 @@ class ScheduleManager:
             raise IOError(f"保存课表文件失败: {e}")
 
     @staticmethod
-    def calc_is_even_week(schedule_data: Dict[str, Any]) -> bool:
+    def calc_is_even_week(schedule_data: Dict[str, Any], for_date: Optional[date] = None) -> bool:
         """
-        根据课表数据判断当前是单周还是双周。
+        根据课表数据判断指定日期是单周还是双周。
         支持三种录入方式：
         1. start_date: 根据学期起始周一日期自动计算
         2. current_week: 根据用户输入的当前周数判断
         3. direct: 用户直接指定单周/双周
 
         :param schedule_data: 完整的课表数据字典
+        :param for_date: 要判断的日期，默认今天。定时校准日期时传入新日期即可。
         :return: True 表示双周，False 表示单周
         """
         if not isinstance(schedule_data, dict):
@@ -122,7 +123,7 @@ class ScheduleManager:
 
         try:
             start = datetime.strptime(semester_start, "%Y-%m-%d").date()
-            today = date.today()
+            today = for_date or date.today()
             if today < start:
                 return False
             days_diff = (today - start).days
@@ -133,9 +134,35 @@ class ScheduleManager:
             return False
 
     @staticmethod
-    def get_current_course_status(schedule_data: Dict[str, Any], current_weekday: int) -> Dict[str, Any]:
+    def _parse_evening_times(schedule_data: Dict[str, Any]) -> list:
+        """把 evening_study_configs 解析成分钟数列表，向后兼容旧课表（没有该字段）。"""
+        result = []
+        for idx, item in enumerate(schedule_data.get("evening_study_configs") or []):
+            try:
+                start_hh, start_mm = map(int, item["start_time"].split(":")[:2])
+                end_hh, end_mm = map(int, item["end_time"].split(":")[:2])
+                result.append({
+                    "start": start_hh * 60 + start_mm,
+                    "end": end_hh * 60 + end_mm,
+                    "idx": idx,
+                    "course_name": item.get("course_name") or f"晚自习{idx + 1}",
+                })
+            except Exception as e:
+                logger.warning(f"解析晚自习时间出错: {item}, 错误: {e}")
+        return result
+
+    @staticmethod
+    def get_current_course_status(schedule_data: Dict[str, Any],
+                                  current_weekday: int,
+                                  now: Optional[datetime] = None) -> Dict[str, Any]:
         """
-        核心算法：根据当前时间和课表数据，判定当前/下一节课或放学状态
+        核心算法：根据当前时间和课表数据，判定当前/下一节课或放学状态。
+
+        7.8 起返回值额外包含：
+            current_period_idx / next_period_idx：course_time_configs 的下标
+            period_type：day / evening / None
+            current_evening_idx / next_evening_idx：晚自习下标
+        这样界面不再靠"课程名相等"猜是哪一节，避免同名课程改错。
         """
         if not isinstance(schedule_data, dict):
             logger.error(f"期望 dict，收到 {type(schedule_data).__name__}")
@@ -146,10 +173,15 @@ class ScheduleManager:
             "status": "school_over",
             "current_course": None,
             "next_course": None,
-            "class_name": class_name
+            "class_name": class_name,
+            "current_period_idx": None,
+            "next_period_idx": None,
+            "period_type": None,
+            "current_evening_idx": None,
+            "next_evening_idx": None,
         }
 
-        now = datetime.now()
+        now = now or datetime.now()
         current_minutes = now.hour * 60 + now.minute
 
         course_times = []
@@ -166,18 +198,25 @@ class ScheduleManager:
                 logger.warning(f"解析课程时间配置出错: {item}, 错误: {e}")
 
         if not course_times:
-            return result
+            return ScheduleManager._fill_evening_status(
+                result, schedule_data, current_minutes
+            )
 
         lunch_start = schedule_data.get("lunch_break_start", 750)
         lunch_end = schedule_data.get("lunch_break_end", 820)
         school_over = schedule_data.get("school_over_time", 1110)
 
+        # 午休：保持原有行为，视为放学状态（不显示下一节）
         if lunch_start <= current_minutes < lunch_end:
             return result
-        if current_minutes >= school_over:
-            return result
 
-        is_even = ScheduleManager.calc_is_even_week(schedule_data)
+        # 放学后：如果有晚自习，晚自习优先；否则才是真的放学
+        if current_minutes >= school_over:
+            return ScheduleManager._fill_evening_status(
+                result, schedule_data, current_minutes
+            )
+
+        is_even = ScheduleManager.calc_is_even_week(schedule_data, now.date())
         class_dir_key = "class_dir_even" if is_even else "class_dir"
         class_dir_data = schedule_data.get(class_dir_key, schedule_data.get("class_dir", {}))
 
@@ -209,37 +248,83 @@ class ScheduleManager:
         for i in range(am_count + 1, am_count + pm_count + 1):
             idx_to_class_pos[i] = pm_pos + (i - am_count)
 
-        current_course = None
-        next_course = None
+        def course_at(ct):
+            pos = idx_to_class_pos.get(ct["idx"], -1)
+            if 0 <= pos < len(today_class_list):
+                val = today_class_list[pos]
+                if val and val not in ["上午", "下午", ""]:
+                    return val
+            return None
 
+        current = None
+        next_item = None
         for ct in course_times:
             if ct["start"] <= current_minutes <= ct["end"]:
-                pos = idx_to_class_pos.get(ct["idx"], -1)
-                if 0 <= pos < len(today_class_list):
-                    val = today_class_list[pos]
-                    if val and val not in ["上午", "下午", ""]:
-                        current_course = val
+                val = course_at(ct)
+                if val:
+                    current = (ct, val)
                 break
 
-        if not current_course:
+        if current:
+            result["status"] = "in_class"
+            result["current_course"] = current[1]
+            result["current_period_idx"] = current[0]["idx"]
+            result["period_type"] = "day"
+            # 下一节：继续往后找，跳过空课（旧版遇到空课就停，导致"下节"丢失）
             for ct in course_times:
-                if ct["start"] > current_minutes:
-                    pos = idx_to_class_pos.get(ct["idx"], -1)
-                    if 0 <= pos < len(today_class_list):
-                        val = today_class_list[pos]
-                        if val and val not in ["上午", "下午", ""]:
-                            next_course = val
+                if ct["start"] > current[0]["end"]:
+                    val = course_at(ct)
+                    if val:
+                        result["next_course"] = val
+                        result["next_period_idx"] = ct["idx"]
+                        break
+            return result
+
+        # 当前不在上课：找最近的一节非空课
+        for ct in course_times:
+            if ct["start"] > current_minutes:
+                val = course_at(ct)
+                if val:
+                    next_item = (ct, val)
                     break
 
-        if current_course:
-            result["status"] = "in_class"
-            result["current_course"] = current_course
-        elif next_course:
+        if next_item:
             result["status"] = "next_class"
-            result["next_course"] = next_course
+            result["next_course"] = next_item[1]
+            result["next_period_idx"] = next_item[0]["idx"]
+            result["period_type"] = "day"
         else:
-            result["status"] = "school_over"
+            # 白天课已结束但还没到 school_over 的边界情况，也交给晚自习判断
+            ScheduleManager._fill_evening_status(result, schedule_data, current_minutes)
+        return result
 
+    @staticmethod
+    def _fill_evening_status(result: Dict[str, Any],
+                             schedule_data: Dict[str, Any],
+                             current_minutes: int) -> Dict[str, Any]:
+        """填充晚自习当前/下一节状态；没有配置时保持 school_over。"""
+        evening_times = ScheduleManager._parse_evening_times(schedule_data)
+        if not evening_times:
+            result["status"] = "school_over"
+            return result
+
+        for ct in evening_times:
+            if ct["start"] <= current_minutes <= ct["end"]:
+                result["status"] = "in_class"
+                result["current_course"] = "晚自习"
+                result["current_evening_idx"] = ct["idx"]
+                result["period_type"] = "evening"
+                return result
+
+        for ct in evening_times:
+            if ct["start"] > current_minutes:
+                result["status"] = "next_class"
+                result["next_course"] = "晚自习"
+                result["next_evening_idx"] = ct["idx"]
+                result["period_type"] = "evening"
+                return result
+
+        result["status"] = "school_over"
         return result
 
     @staticmethod

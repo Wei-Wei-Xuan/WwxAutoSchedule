@@ -13,7 +13,7 @@ version.py - 程序版本与发布信息的唯一真相（单一事实来源）
        否则客户端拿不到 release 资产（私有仓库的资产要 token）。
 """
 
-APP_VERSION = "7.6"
+APP_VERSION = "7.8"
 
 # 发布仓库：owner/repo（公开）
 GITHUB_REPO = "Wei-Wei-Xuan/WwxAutoSchedule"

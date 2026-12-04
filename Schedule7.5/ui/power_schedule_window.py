@@ -17,8 +17,8 @@ from datetime import datetime
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QWidget, QCheckBox, QComboBox, QListWidget, QListWidgetItem,
-    QMessageBox, QApplication, QScrollArea, QTimeEdit,
-    QDialogButtonBox, QToolTip, QMenu, QDesktopWidget
+    QMessageBox, QApplication, QScrollArea, QTimeEdit, QFormLayout,
+    QDialogButtonBox, QToolTip, QMenu, QDesktopWidget, QScroller
 )
 from PyQt5.QtCore import Qt, QRect, QPoint, QPointF, QRectF, QLineF, QEvent, QTime, QTimer, pyqtSignal
 from PyQt5.QtGui import (
@@ -76,7 +76,17 @@ class TimeLineWidget(QWidget):
         self.now_minutes = now.hour * 60 + now.minute
 
     def set_segments(self, segments: List[Dict]):
-        self.segments = sorted(segments, key=lambda x: x['start'])
+        cleaned = []
+        for seg in segments or []:
+            try:
+                start = int(seg.get("start", 0))
+                end = int(seg.get("end", 0))
+            except (TypeError, ValueError):
+                continue
+            if start >= end:
+                continue
+            cleaned.append({"start": start, "end": end, "state": 1})
+        self.segments = sorted(cleaned, key=lambda x: x['start'])
         self.update()
         self.segmentsChanged.emit()
 
@@ -285,11 +295,24 @@ class TimeLineWidget(QWidget):
     def _add_segment_dialog(self, default_start_min: int):
         try:
             dialog = QDialog(self)
-            dialog.setWindowTitle("添加时段")
-            dialog.setMinimumSize(400, 200)
+            dialog.setWindowTitle("添加关机时段")
+            dialog.setMinimumSize(460, 260)
+            dialog.setStyleSheet("""
+                QDialog { background-color: #f5f7fa; }
+                QLabel { font-size: 16px; color: #2c3e50; }
+                QTimeEdit {
+                    font-size: 18px; padding: 8px; border: 1px solid #bcc3cd;
+                    border-radius: 8px; min-height: 42px; background: white;
+                }
+                QPushButton {
+                    font-size: 16px; padding: 10px 22px; border-radius: 8px;
+                    background: #4a90d9; color: white; border: none;
+                }
+                QPushButton:hover { background: #357abd; }
+            """)
             layout = QFormLayout(dialog)
-            layout.setSpacing(15)
-            layout.setContentsMargins(20, 20, 20, 20)
+            layout.setSpacing(16)
+            layout.setContentsMargins(24, 22, 24, 22)
 
             start_edit = QTimeEdit()
             start_edit.setDisplayFormat("HH:mm")
@@ -304,13 +327,12 @@ class TimeLineWidget(QWidget):
             end_edit.setWrapping(False)
             end_edit.setKeyboardTracking(True)
 
-            state_combo = QComboBox()
-            state_combo.addItems(["开机", "关机"])
-            # 【7.5】明确注释：0=开机，1=关机
-
-            layout.addRow("开始时间:", start_edit)
-            layout.addRow("结束时间:", end_edit)
-            layout.addRow("状态:", state_combo)
+            layout.addRow("关机开始：", start_edit)
+            layout.addRow("关机结束：", end_edit)
+            note = QLabel("到开始时间会弹窗提醒，可立即关机、推迟或取消。")
+            note.setWordWrap(True)
+            note.setStyleSheet("color:#7f8c8d;font-size:12px;")
+            layout.addRow(note)
 
             buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
             buttons.accepted.connect(dialog.accept)
@@ -323,18 +345,17 @@ class TimeLineWidget(QWidget):
                 if start >= end:
                     QMessageBox.warning(self, "错误", "结束时间必须大于开始时间")
                     return
-                state = 0 if state_combo.currentIndex() == 0 else 1
                 if self._would_overlap(-1, start, end):
                     QMessageBox.warning(self, "冲突", "该时段与已有时段重叠，请调整时间范围")
                     return
-                self._add_segment_merge({'start': start, 'end': end, 'state': state})
+                self._add_segment_merge({'start': start, 'end': end, 'state': 1})
                 self.segmentsChanged.emit()
-                logger.info(f"添加时段：{self._format_minutes(start)} - {self._format_minutes(end)}，"
-                           f"状态：{'开机' if state==0 else '关机'}")
+                logger.info(f"添加关机时段：{self._format_minutes(start)} - {self._format_minutes(end)}")
         except Exception as e:
             logger.error(f"添加时段对话框失败: {e}", exc_info=True)
 
     def _add_segment_merge(self, new_seg: Dict):
+        new_seg["state"] = 1  # 7.8 起只允许关机时段
         self.segments.append(new_seg)
         self.segments.sort(key=lambda x: x['start'])
         merged = []
@@ -351,10 +372,10 @@ class TimeLineWidget(QWidget):
         self.update()
         self.status_text = f"已添加时段: {self._format_minutes(new_seg['start'])} - {self._format_minutes(new_seg['end'])}"
 
-    def add_segment(self, start: int, end: int, state: int):
+    def add_segment(self, start: int, end: int, state: int = 1):
         if self._would_overlap(-1, start, end):
             return False
-        self._add_segment_merge({'start': start, 'end': end, 'state': state})
+        self._add_segment_merge({'start': start, 'end': end, 'state': 1})
         self.segmentsChanged.emit()
         return True
 
@@ -371,19 +392,19 @@ class PowerScheduleWindow(QDialog, BaseWindow):
         super().__init__(parent)
         self.logger = logger
         self.setModal(False)
-        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
 
         self.config_mgr = ConfigManager()
         self.load_config()
 
-        self.setWindowTitle("自动开关机设置")
+        self.setWindowTitle("自动关机设置")
         screen = QDesktopWidget().availableGeometry()
-        win_width = int(screen.width() * 0.50)
-        win_height = int(screen.height() * 0.65)
-        win_width = max(800, win_width)
-        win_height = max(600, win_height)
+        win_width = int(screen.width() * 0.56)
+        win_height = int(screen.height() * 0.70)
+        win_width = max(820, win_width)
+        win_height = max(620, win_height)
         self.resize(win_width, win_height)
-        self.setMinimumSize(800, 600)
+        self.setMinimumSize(760, 560)
 
         self._init_ui()
         self._load_to_ui()
@@ -392,7 +413,7 @@ class PowerScheduleWindow(QDialog, BaseWindow):
         logger.info("电源调度设置窗口已打开")
 
     def _init_ui(self):
-        self.title_bar = self.setup_custom_title_bar("⚙ 自动开关机设置", show_minimize=True)
+        self.title_bar = self.setup_custom_title_bar("⚙ 自动关机设置", show_minimize=True)
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.addWidget(self.title_bar)
@@ -405,20 +426,22 @@ class PowerScheduleWindow(QDialog, BaseWindow):
         content_layout.setSpacing(20)
         content_layout.setContentsMargins(20, 20, 20, 20)
 
-        title_label = QLabel("⏰ 自动开关机调度")
+        title_label = QLabel("⏰ 自动关机调度")
         title_label.setStyleSheet("font-size: 20px; font-weight: bold; color: #2c3e50;")
         content_layout.addWidget(title_label)
 
+        hint_label = QLabel(
+            "只配置关机时间：到了时段先弹窗询问，可选择立即关机 / 推迟 / 取消。\n"
+            "自动开机已移除（一体机底层限制太多，且容易失败）。"
+        )
+        hint_label.setWordWrap(True)
+        hint_label.setStyleSheet("color: #7f8c8d; font-size: 12px;")
+        content_layout.addWidget(hint_label)
+
         top_row = QHBoxLayout()
-        self.enable_check = QCheckBox("启用自动开关机")
-        self.enable_check.setStyleSheet("font-size: 14px;")
+        self.enable_check = QCheckBox("启用自动关机")
+        self.enable_check.setStyleSheet("font-size: 16px;")
         top_row.addWidget(self.enable_check)
-        top_row.addSpacing(30)
-        top_row.addWidget(QLabel("开机方式:"))
-        self.wake_combo = QComboBox()
-        self.wake_combo.addItems(["无", "计划任务 (定时开机)"])
-        self.wake_combo.setToolTip("计划任务依赖Windows任务计划程序，需确保系统服务正常")
-        top_row.addWidget(self.wake_combo)
         top_row.addStretch()
         content_layout.addLayout(top_row)
 
@@ -431,23 +454,33 @@ class PowerScheduleWindow(QDialog, BaseWindow):
         content_layout.addWidget(self.status_label)
 
         btn_row = QHBoxLayout()
-        self.btn_add = QPushButton("➕ 添加时段")
+        self.btn_add = QPushButton("➕ 添加关机时段")
+        self.btn_add.setMinimumHeight(46)
         self.btn_add.clicked.connect(self._add_segment_via_dialog)
         self.btn_delete = QPushButton("🗑 删除选中时段")
+        self.btn_delete.setMinimumHeight(46)
         self.btn_delete.clicked.connect(self._delete_selected)
         self.btn_clear = QPushButton("⚠️ 清空全部")
+        self.btn_clear.setMinimumHeight(46)
         self.btn_clear.clicked.connect(self._clear_all)
+        for b in (self.btn_add, self.btn_delete, self.btn_clear):
+            b.setStyleSheet(
+                "QPushButton{background:#4A90D9;color:white;border:none;border-radius:8px;"
+                "padding:10px 18px;font-size:15px;font-weight:bold;}"
+                "QPushButton:hover{background:#357ABD;}"
+            )
         btn_row.addWidget(self.btn_add)
         btn_row.addWidget(self.btn_delete)
         btn_row.addWidget(self.btn_clear)
         btn_row.addStretch()
         content_layout.addLayout(btn_row)
 
-        list_label = QLabel("当前时段列表（双击或右键删除）：")
-        list_label.setStyleSheet("font-weight: bold;")
+        list_label = QLabel("当前关机时段（双击或右键删除）：")
+        list_label.setStyleSheet("font-weight: bold; font-size: 14px;")
         content_layout.addWidget(list_label)
         self.list_widget = QListWidget()
-        self.list_widget.setMaximumHeight(150)
+        self.list_widget.setMinimumHeight(160)
+        self.list_widget.setStyleSheet("QListWidget{font-size:15px;}")
         self.list_widget.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list_widget.customContextMenuRequested.connect(self._show_context_menu)
         self.list_widget.itemDoubleClicked.connect(self._delete_item)
@@ -455,9 +488,18 @@ class PowerScheduleWindow(QDialog, BaseWindow):
 
         bottom_row = QHBoxLayout()
         self.save_btn = QPushButton("保存")
-        self.save_btn.setStyleSheet("background-color: #27ae60; color: white; padding: 8px 30px;")
+        self.save_btn.setMinimumHeight(46)
+        self.save_btn.setStyleSheet(
+            "background-color:#27ae60;color:white;border:none;border-radius:8px;"
+            "padding:10px 30px;font-size:15px;font-weight:bold;"
+        )
         self.save_btn.clicked.connect(self._save_and_close)
         self.cancel_btn = QPushButton("取消")
+        self.cancel_btn.setMinimumHeight(46)
+        self.cancel_btn.setStyleSheet(
+            "background-color:#95A5A6;color:white;border:none;border-radius:8px;"
+            "padding:10px 24px;font-size:15px;"
+        )
         self.cancel_btn.clicked.connect(self.close)
         bottom_row.addStretch()
         bottom_row.addWidget(self.save_btn)
@@ -465,6 +507,11 @@ class PowerScheduleWindow(QDialog, BaseWindow):
         content_layout.addLayout(bottom_row)
 
         scroll.setWidget(content)
+        try:
+            QScroller.grabGesture(scroll.viewport(), QScroller.LeftMouseButtonGesture)
+            QScroller.grabGesture(scroll.viewport(), QScroller.TouchGesture)
+        except Exception:
+            pass
         main_layout.addWidget(scroll)
 
         self.timer = QTimer(self)
@@ -486,8 +533,11 @@ class PowerScheduleWindow(QDialog, BaseWindow):
 
     def _load_to_ui(self):
         self.enable_check.setChecked(self.config.get("enabled", False))
-        self.wake_combo.setCurrentIndex(self.config.get("wake_method", 0))
-        segments = self.config.get("segments", [])
+        # 兼容旧配置：以前还有"开机"时段（state=0），7.8 起只保留关机时段
+        segments = [
+            s for s in (self.config.get("segments", []) or [])
+            if int(s.get("state", 1)) == 1
+        ]
         self.time_widget.set_segments(segments)
         self._refresh_list()
 
@@ -498,8 +548,7 @@ class PowerScheduleWindow(QDialog, BaseWindow):
             start_m = seg['start'] % 60
             end_h = seg['end'] // 60
             end_m = seg['end'] % 60
-            state_text = "开机" if seg['state'] == 0 else "关机"
-            text = f"{start_h:02d}:{start_m:02d} - {end_h:02d}:{end_m:02d}  {state_text}"
+            text = f"{start_h:02d}:{start_m:02d} - {end_h:02d}:{end_m:02d}  关机"
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, idx)
             self.list_widget.addItem(item)
@@ -534,8 +583,7 @@ class PowerScheduleWindow(QDialog, BaseWindow):
         start_m = seg['start'] % 60
         end_h = seg['end'] // 60
         end_m = seg['end'] % 60
-        state = "开机" if seg['state'] == 0 else "关机"
-        return f"{start_h:02d}:{start_m:02d} - {end_h:02d}:{end_m:02d} {state}"
+        return f"{start_h:02d}:{start_m:02d} - {end_h:02d}:{end_m:02d} 关机"
 
     def _show_context_menu(self, pos):
         item = self.list_widget.itemAt(pos)
@@ -560,7 +608,7 @@ class PowerScheduleWindow(QDialog, BaseWindow):
             segments = self.time_widget.get_segments()
             config_data = {
                 "enabled": self.enable_check.isChecked(),
-                "wake_method": self.wake_combo.currentIndex(),
+                "wake_method": 0,
                 "segments": segments
             }
             self.config_mgr.update({"power_schedule": config_data})
@@ -572,7 +620,7 @@ class PowerScheduleWindow(QDialog, BaseWindow):
 
             logger.info(f"电源调度配置已保存：{len(segments)} 个时段，启用={config_data['enabled']}")
             QMessageBox.information(self, "成功",
-                "自动开关机设置已保存！\n"
+                "自动关机设置已保存！\n"
                 "调度器已立即加载新配置。")
             self.close()
         except Exception as e:

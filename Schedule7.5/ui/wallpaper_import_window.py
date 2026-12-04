@@ -16,9 +16,9 @@ from typing import List
 from PyQt5.QtCore import Qt, QSize, pyqtSignal
 from PyQt5.QtGui import QIcon, QImageReader, QPixmap
 from PyQt5.QtWidgets import (
-    QAbstractItemView, QApplication, QDialog, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem,
-    QMessageBox, QProgressDialog, QPushButton, QVBoxLayout,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
+    QGroupBox, QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem,
+    QMessageBox, QProgressDialog, QPushButton, QRadioButton, QVBoxLayout,
 )
 
 from core.config_manager import ConfigManager
@@ -147,9 +147,8 @@ class WallpaperImportWindow(QDialog, BaseWindow):
         self.manager = WallpaperManager()
 
         self.setModal(False)
-        self.setWindowFlags(
-            Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-        )
+        # 7.8：只有主窗口置顶，壁纸管理允许被遮挡
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         self.setWindowTitle("壁纸管理")
 
         screen = QApplication.primaryScreen()
@@ -163,6 +162,7 @@ class WallpaperImportWindow(QDialog, BaseWindow):
 
         self._init_ui()
         self._refresh_list()
+        self._refresh_mode_state()
         logger.info("壁纸管理窗口已打开")
 
     # ================= UI =================
@@ -189,12 +189,50 @@ class WallpaperImportWindow(QDialog, BaseWindow):
         root.addLayout(body)
 
         intro = QLabel(
-            "导入的图片会自动按当前屏幕分辨率裁切、缩放并转存到程序数据目录；"
-            "保存后，桌面壁纸会按导入顺序随课程轮播。"
+            "壁纸模式、内置风格、自定义壁纸都在这里管理。"
+            "导入的图片会自动按当前屏幕分辨率裁切、缩放并转存到程序数据目录。"
         )
         intro.setWordWrap(True)
         intro.setStyleSheet("font-size: 12px; color: #777;")
         body.addWidget(intro)
+
+        # ---- 7.8：从"外观设置"迁移过来的壁纸模式 ----
+        mode_group = QGroupBox("壁纸模式")
+        mode_group.setStyleSheet("QGroupBox{font-weight:bold;}")
+        mode_layout = QHBoxLayout(mode_group)
+        mode_layout.setSpacing(12)
+        self.mode_off = QRadioButton("① 关闭（恢复原壁纸）")
+        self.mode_text = QRadioButton("② 原壁纸 + 文字")
+        self.mode_random = QRadioButton("③ 内置风格随机")
+        self.mode_custom = QRadioButton("④ 我的壁纸")
+        for rb in (self.mode_off, self.mode_text,
+                   self.mode_random, self.mode_custom):
+            mode_layout.addWidget(rb)
+        mode_layout.addStretch()
+        self.apply_mode_btn = QPushButton("应用模式")
+        self.apply_mode_btn.setStyleSheet(
+            "QPushButton{background:#27AE60;color:white;border:none;border-radius:6px;"
+            "padding:8px 16px;font-weight:bold;}"
+            "QPushButton:hover{background:#1E8449;}"
+        )
+        self.apply_mode_btn.clicked.connect(self._apply_mode)
+        mode_layout.addWidget(self.apply_mode_btn)
+        body.addWidget(mode_group)
+
+        # ---- 7.8：内置风格入口（以前只能选 custom，内置风格像被"删光"了） ----
+        builtin_row = QHBoxLayout()
+        builtin_row.addWidget(QLabel("内置风格："))
+        self.builtin_combo = QComboBox()
+        self.builtin_combo.setMinimumWidth(220)
+        builtin_row.addWidget(self.builtin_combo)
+        self.use_builtin_btn = QPushButton("使用该风格")
+        self.use_builtin_btn.clicked.connect(self._use_builtin_style)
+        builtin_row.addWidget(self.use_builtin_btn)
+        self.random_builtin_btn = QPushButton("随机内置风格")
+        self.random_builtin_btn.clicked.connect(self._use_random_builtin)
+        builtin_row.addWidget(self.random_builtin_btn)
+        builtin_row.addStretch()
+        body.addLayout(builtin_row)
 
         self.drop_area = DropArea()
         self.drop_area.files_dropped.connect(self._import_paths)
@@ -360,9 +398,130 @@ class WallpaperImportWindow(QDialog, BaseWindow):
         if count == 0:
             self.status_label.setText("还没有壁纸，先拖几张图片进来吧。")
 
+    def _refresh_mode_state(self):
+        try:
+            engine = WallpaperEngine()
+            engine.refresh_styles()
+            cfg = engine.config_mgr.get_wallpaper_config()
+            enabled = engine.config_mgr.is_wallpaper_enabled()
+            text_only = engine.config_mgr.is_wallpaper_text_only()
+            mode = cfg.get("mode", "random")
+
+            if not enabled:
+                self.mode_off.setChecked(True)
+            elif text_only:
+                self.mode_text.setChecked(True)
+            elif mode == "custom":
+                self.mode_custom.setChecked(True)
+            else:
+                self.mode_random.setChecked(True)
+
+            self.builtin_combo.clear()
+            for name in engine.get_all_style_names():
+                if name == "custom":
+                    continue
+                info = engine.get_style_info(name)
+                self.builtin_combo.addItem(
+                    f"{name}（{info.get('image_count', 0)} 张）", name
+                )
+            if self.builtin_combo.count() == 0:
+                self.builtin_combo.addItem("（未找到内置风格）", "")
+            else:
+                current = cfg.get("current_style", "")
+                idx = self.builtin_combo.findData(current)
+                if idx >= 0:
+                    self.builtin_combo.setCurrentIndex(idx)
+        except Exception as e:
+            logger.error(f"刷新壁纸模式失败：{e}", exc_info=True)
+
+    def _current_text(self):
+        try:
+            if self.main_window is not None:
+                return self.main_window._get_wallpaper_text()
+        except Exception:
+            pass
+        return getattr(self.main_window, "class_name", "课表") if self.main_window else "课表"
+
+    def _apply_and_refresh(self, mode, enabled=True, text_only=False, style=None):
+        engine = WallpaperEngine()
+        engine.refresh_styles()
+        mgr = engine.config_mgr
+        mgr.set_wallpaper_enabled(enabled)
+        mgr.set_wallpaper_text_only(text_only)
+        mgr.set_wallpaper_mode(mode)
+        engine.mode = mode
+        engine.text_only = text_only
+        engine.wallpaper_enabled = enabled
+        engine.last_date = ""
+        engine.used_indices = []
+        if style:
+            engine.current_style = style
+        engine._save_state()
+        ok = engine.get_next_wallpaper(self._current_text())
+        if self.main_window is not None:
+            try:
+                self.main_window.last_wallpaper_text = self._current_text()
+            except Exception:
+                pass
+        return ok
+
+    def _apply_mode(self):
+        try:
+            if self.mode_custom.isChecked() and not self.manager.has_wallpapers():
+                QMessageBox.information(
+                    self, "还没有自定义壁纸",
+                    "④ 我的壁纸需要先导入至少一张图片。\n"
+                    "如果原来的自定义壁纸被删空了，程序会自动回退到内置风格。"
+                )
+                return
+            if self.mode_off.isChecked():
+                ok = self._apply_and_refresh("random", enabled=False)
+                desc = "关闭（恢复原壁纸）"
+            elif self.mode_text.isChecked():
+                ok = self._apply_and_refresh("random", enabled=True, text_only=True)
+                desc = "原壁纸 + 文字"
+            elif self.mode_custom.isChecked():
+                self.manager.ensure_style_json()
+                ok = self._apply_and_refresh("custom", enabled=True, text_only=False,
+                                             style="custom")
+                desc = "我的壁纸"
+            else:
+                ok = self._apply_and_refresh("random", enabled=True, text_only=False)
+                desc = "内置风格随机"
+            self._refresh_mode_state()
+            self.status_label.setText(
+                f"✅ 已应用：{desc}" if ok else f"⚠️ 配置已保存，但壁纸刷新失败"
+            )
+        except Exception as e:
+            logger.error(f"应用壁纸模式失败：{e}", exc_info=True)
+            QMessageBox.critical(self, "应用失败", f"应用壁纸模式失败：{e}")
+
+    def _use_builtin_style(self):
+        try:
+            style = self.builtin_combo.currentData()
+            if not style:
+                QMessageBox.information(self, "没有内置风格", "没有找到可用的内置壁纸风格。")
+                return
+            self._apply_and_refresh("random", enabled=True, text_only=False, style=style)
+            self._refresh_mode_state()
+            self.status_label.setText(f"✅ 已切换到内置风格：{style}")
+        except Exception as e:
+            logger.error(f"应用内置风格失败：{e}", exc_info=True)
+            QMessageBox.critical(self, "应用失败", f"应用内置风格失败：{e}")
+
+    def _use_random_builtin(self):
+        try:
+            self._apply_and_refresh("random", enabled=True, text_only=False)
+            self._refresh_mode_state()
+            self.status_label.setText("✅ 已切换到内置风格随机")
+        except Exception as e:
+            logger.error(f"随机内置风格失败：{e}", exc_info=True)
+            QMessageBox.critical(self, "应用失败", f"随机内置风格失败：{e}")
+
     def showEvent(self, event):
         super().showEvent(event)
         self._refresh_list()
+        self._refresh_mode_state()
 
     # ================= 选择/导入 =================
     def _start_dir(self) -> str:
@@ -498,6 +657,21 @@ class WallpaperImportWindow(QDialog, BaseWindow):
         removed = self.manager.delete_wallpapers(files)
         self._refresh_list()
         self.status_label.setText(f"已删除 {removed} 张。")
+
+        # 7.8：删空自定义壁纸后自动回退到内置风格，避免"壁纸卡住不换"
+        if not self.manager.has_wallpapers():
+            try:
+                engine = WallpaperEngine()
+                engine.refresh_styles()
+                cfg = engine.config_mgr.get_wallpaper_config()
+                if cfg.get("mode") == "custom" or cfg.get("current_style") == "custom":
+                    self._apply_and_refresh("random", enabled=True, text_only=False)
+                    self._refresh_mode_state()
+                    self.status_label.setText(
+                        f"已删除 {removed} 张；自定义壁纸已清空，已自动回退到内置风格随机。"
+                    )
+            except Exception as e:
+                logger.error(f"自定义壁纸删空后回退失败：{e}", exc_info=True)
 
     # ================= 应用 =================
     def _apply(self):

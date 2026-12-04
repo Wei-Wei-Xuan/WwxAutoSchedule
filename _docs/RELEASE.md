@@ -169,7 +169,7 @@ python -c "from update.github_source import fetch_latest; r=fetch_latest('Wei-We
 
 ```
 程序启动
- ├─ 45 秒后首次检查，之后每 6 小时 ±60 分钟（有抖动，防学校 NAT 打满 60 次/小时）
+ ├─ 45 秒后首次检查，之后每 30 分钟 ±5 分钟（7.8 起；静默下载，下次启动安装）
  ├─ GET api.github.com/repos/<repo>/releases/latest
  ├─ 版本比较（本地 APP_VERSION / config.app_version）
  ├─ 发现新版 → GET /releases/assets/<id>（Accept: octet-stream）→ 302 到 CDN

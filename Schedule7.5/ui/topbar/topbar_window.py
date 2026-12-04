@@ -16,24 +16,25 @@ ui/topbar/topbar_window.py
 增加日志记录
 """
 import os
+import sys
 from datetime import datetime
 
 from PyQt5.QtWidgets import (
-    QMainWindow, QWidget, QHBoxLayout, QLabel, QPushButton,
+    QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton,
     QApplication, QDesktopWidget, QDialog, QComboBox, QDialogButtonBox,
-    QMessageBox, QMenu, QAction
+    QMessageBox, QMenu, QAction, QSystemTrayIcon
 )
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont, QIcon
 
 from ui.base_window import BaseWindow
 from ui.theme_manager import ThemeManager
-from ui.dialogs import SwitchWeekdayDialog, TomorrowScheduleDialog
+from ui.dialogs import SwitchWeekdayDialog
 from core.schedule_manager import ScheduleManager
 from core.config_manager import ConfigManager
 from core.wallpaper_engine import WallpaperEngine
 from hardware.system_utils import set_wallpaper, restart_application
-from config import DEFAULT_SCREENSAVER_CONFIG, DEFAULT_COURSE_NAMES
+from config import DEFAULT_SCREENSAVER_CONFIG, DEFAULT_COURSE_NAMES, DEFAULT_TOPBAR_CONFIG
 
 from core.power_scheduler import PowerScheduler
 from ui.shutdown_dialog import ShutdownDialog
@@ -114,6 +115,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
             self._custom_week = actual_week
 
         self.is_even_week = ScheduleManager.calc_is_even_week(self.schedule_data)
+        self._actual_week = actual_week
 
         # ========== 叠加"仅当天"的换课覆盖（当天内重启仍然有效） ==========
         self._apply_daily_changes()
@@ -140,23 +142,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
 
         self.last_countdown_triggered = -1
 
-        self._init_ui()
-
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.update_time)
-        self.timer.start(1000)
-
-        self.power_scheduler = PowerScheduler()
-        self.postpone_timer = QTimer(self)
-        self.power_scheduler.set_delay_timer(self.postpone_timer)
-        self.power_scheduler.request_shutdown.connect(self._on_shutdown_requested)
-        self.power_scheduler.start()
-        self._shutdown_dialog = None
-
-        self.theme_manager.theme_changed.connect(self.refresh_theme)
-
-        self.last_wallpaper_text = None
-
+        # 课程时间配置要在 _init_ui 之前准备好，否则按钮拿不到 period_cfg
         self._course_time_configs_objs = []
         course_time_configs = self.schedule_data.get('course_time_configs', [])
         if course_time_configs:
@@ -174,6 +160,23 @@ class TopBarWindow(QMainWindow, BaseWindow):
         else:
             from config import COURSE_TIME_CONFIGS
             self._course_time_configs_objs = list(COURSE_TIME_CONFIGS)
+
+        self._init_ui()
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.update_time)
+        self.timer.start(1000)
+
+        self.power_scheduler = PowerScheduler()
+        self.postpone_timer = QTimer(self)
+        self.power_scheduler.set_delay_timer(self.postpone_timer)
+        self.power_scheduler.request_shutdown.connect(self._on_shutdown_requested)
+        self.power_scheduler.start()
+        self._shutdown_dialog = None
+
+        self.theme_manager.theme_changed.connect(self.refresh_theme)
+
+        self.last_wallpaper_text = None
 
         # 设置按钮星号刷新定时器
         self._setup_star_timer()
@@ -196,14 +199,20 @@ class TopBarWindow(QMainWindow, BaseWindow):
 
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowOpacity(0.88)
+
+        # 7.8：横条尺寸/透明度/鼠标穿透可在设置里调
+        self.topbar_cfg = ConfigManager().get_topbar_config()
+        self.normal_opacity = float(self.topbar_cfg.get("opacity", 0.90))
+        self.hover_opacity = float(self.topbar_cfg.get("hover_opacity", 0.72))
+        self.setWindowOpacity(self.normal_opacity)
 
         screen = QDesktopWidget().availableGeometry()
-        self.window_height = max(48, int(screen.height() * 0.055))
+        percent = float(self.topbar_cfg.get("height_percent", 5.5))
+        self.window_height = max(36, int(screen.height() * percent / 100.0))
         self.setFixedHeight(self.window_height)
 
-        self.btn_size = max(32, int(self.window_height * 0.7))
-        self.font_size = max(14, int(self.btn_size * 0.45))
+        self.btn_size = max(30, int(self.window_height * 0.7 * float(self.topbar_cfg.get("scale", 1.0))))
+        self.font_size = max(13, int(self.btn_size * 0.45))
 
         central_widget = QWidget()
         central_widget.setObjectName("TopBarCentral")
@@ -266,6 +275,126 @@ class TopBarWindow(QMainWindow, BaseWindow):
 
         self._fix_position()
 
+        # 穿透状态要等窗口句柄创建后再设置
+        QTimer.singleShot(0, lambda: self.apply_click_through(
+            bool(self.topbar_cfg.get("click_through", False)), show_hint=False
+        ))
+        self._setup_tray_icon()
+
+    # ---------- 横条外观 / 鼠标穿透 ----------
+    def apply_click_through(self, enabled: bool, show_hint: bool = True):
+        """
+        Windows 下用 WS_EX_LAYERED | WS_EX_TRANSPARENT 让整条横条鼠标穿透。
+        这与 ClassIsland 的做法一致；代价是开启期间横条本身点不到，
+        所以这里配托盘菜单用于恢复。
+        """
+        self.click_through = bool(enabled)
+        try:
+            self.setAttribute(Qt.WA_TransparentForMouseEvents, self.click_through)
+        except Exception:
+            pass
+
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                GWL_EXSTYLE = -20
+                WS_EX_LAYERED = 0x00080000
+                WS_EX_TRANSPARENT = 0x00000020
+                WS_EX_TOOLWINDOW = 0x00000080
+                style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                if self.click_through:
+                    style |= WS_EX_LAYERED | WS_EX_TRANSPARENT
+                else:
+                    style &= ~WS_EX_TRANSPARENT
+                user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+                SWP_NOMOVE = 0x0002
+                SWP_NOSIZE = 0x0001
+                SWP_NOZORDER = 0x0004
+                SWP_FRAMECHANGED = 0x0020
+                user32.SetWindowPos(
+                    hwnd, 0, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED
+                )
+            except Exception as e:
+                logger.warning(f"设置鼠标穿透失败：{e}")
+
+        try:
+            ConfigManager().set_topbar_config(click_through=self.click_through)
+        except Exception:
+            pass
+
+        if hasattr(self, "tray_through_action") and self.tray_through_action:
+            self.tray_through_action.setChecked(self.click_through)
+
+        if show_hint:
+            if self.click_through:
+                QMessageBox.information(
+                    self, "鼠标穿透已开启",
+                    "横条现在不会挡住后面的窗口，也不会抢点击。\n\n"
+                    "要恢复点击：右键任务栏托盘里的课表图标 → 取消「鼠标穿透」。"
+                )
+            else:
+                QMessageBox.information(self, "鼠标穿透已关闭", "横条恢复可点击。")
+
+    def _setup_tray_icon(self):
+        try:
+            icon_path = self._get_resource_path("icon.ico")
+            icon = QIcon(icon_path) if os.path.exists(icon_path) else self.windowIcon()
+            self.tray_icon = QSystemTrayIcon(icon, self)
+            self.tray_icon.setToolTip("Wwx 自动课表（横条）")
+            menu = QMenu()
+            show_action = menu.addAction("显示 / 隐藏横条")
+            show_action.triggered.connect(self._toggle_tray_visibility)
+            menu.addSeparator()
+            self.tray_through_action = menu.addAction("鼠标穿透")
+            self.tray_through_action.setCheckable(True)
+            self.tray_through_action.setChecked(bool(self.topbar_cfg.get("click_through", False)))
+            self.tray_through_action.toggled.connect(self.apply_click_through)
+            settings_action = menu.addAction("打开设置")
+            settings_action.triggered.connect(self._open_settings)
+            exit_action = menu.addAction("退出课表")
+            exit_action.triggered.connect(QApplication.quit)
+            self.tray_menu = menu
+            self.tray_icon.setContextMenu(menu)
+            self.tray_icon.activated.connect(self._on_tray_activated)
+            self.tray_icon.show()
+            logger.info("横条托盘图标已创建")
+        except Exception as e:
+            logger.warning(f"创建托盘图标失败：{e}")
+
+    def _toggle_tray_visibility(self):
+        try:
+            if self.isVisible():
+                self.hide()
+            else:
+                self.show()
+                self.raise_()
+                self.activateWindow()
+        except Exception as e:
+            logger.debug(f"托盘显隐失败：{e}")
+
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.DoubleClick:
+            self._toggle_tray_visibility()
+
+    def enterEvent(self, event):
+        try:
+            if not getattr(self, "click_through", False):
+                self.setWindowOpacity(max(0.35, self.hover_opacity))
+        except Exception:
+            pass
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        try:
+            if not getattr(self, "click_through", False):
+                self.setWindowOpacity(self.normal_opacity)
+        except Exception:
+            pass
+        super().leaveEvent(event)
+
     def _build_weekend_ui(self, layout):
         try:
             weekend_label = QLabel("🎉 周末愉快 🎉")
@@ -319,7 +448,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
             am_courses = class_list[am_idx+1 : pm_idx] if pm_idx > am_idx+1 else []
             pm_courses = class_list[pm_idx+1 :] if pm_idx < list_len-1 else []
 
-            def create_course_btn(text, tooltip=""):
+            def create_course_btn(text, tooltip="", period_idx=None, class_pos=None):
                 btn = QPushButton(text[:1] if text else " ")
                 btn.setFixedSize(self.btn_size, self.btn_size)
                 btn.setFont(QFont("SimSun", self.font_size, QFont.Bold))
@@ -327,9 +456,16 @@ class TopBarWindow(QMainWindow, BaseWindow):
                 btn.setToolTip(tooltip or text)
                 btn.clicked.connect(lambda checked, b=btn, t=text: self._change_course_button(b, t))
                 btn.full_text = text
+                btn.period_idx = period_idx
+                btn.class_list_pos = class_pos
+                btn.period_cfg = (
+                    self._course_time_configs_objs[period_idx]
+                    if period_idx is not None and 0 <= period_idx < len(self._course_time_configs_objs)
+                    else None
+                )
                 return btn
 
-            btn = create_course_btn(zaodu, "早读")
+            btn = create_course_btn(zaodu, "早读", period_idx=0, class_pos=0)
             layout.addWidget(btn)
             if zaodu:
                 self.course_buttons.append(btn)
@@ -352,7 +488,10 @@ class TopBarWindow(QMainWindow, BaseWindow):
             layout.addWidget(am_btn)
 
             for i, course in enumerate(am_courses, 1):
-                btn = create_course_btn(course, f"第{i}节 {course}")
+                btn = create_course_btn(
+                    course, f"第{i}节 {course}",
+                    period_idx=i, class_pos=am_idx + i,
+                )
                 layout.addWidget(btn)
                 if course:
                     self.course_buttons.append(btn)
@@ -375,7 +514,10 @@ class TopBarWindow(QMainWindow, BaseWindow):
             layout.addWidget(pm_btn)
 
             for i, course in enumerate(pm_courses, len(am_courses) + 1):
-                btn = create_course_btn(course, f"第{i}节 {course}")
+                btn = create_course_btn(
+                    course, f"第{i}节 {course}",
+                    period_idx=i, class_pos=pm_idx + i - len(am_courses),
+                )
                 layout.addWidget(btn)
                 if course:
                     self.course_buttons.append(btn)
@@ -413,16 +555,16 @@ class TopBarWindow(QMainWindow, BaseWindow):
                 }
             """)
 
-            action_switch = QAction("📅 切换星期（仅查看）", self)
+            action_switch = QAction("📅 切换课表日期（立即生效）", self)
             action_switch.triggered.connect(self._switch_weekday)
             menu.addAction(action_switch)
 
-            action_tomorrow = QAction("📅 查看明日课表", self)
-            action_tomorrow.triggered.connect(self._view_tomorrow)
-            menu.addAction(action_tomorrow)
+            action_homework = QAction("📝 查看今日作业 / 次日课程", self)
+            action_homework.triggered.connect(self._open_homework)
+            menu.addAction(action_homework)
 
             if self._is_custom_week:
-                action_reset = QAction("🔙 返回今日课表", self)
+                action_reset = QAction("🔙 返回真实今日课表", self)
                 action_reset.triggered.connect(self._reset_to_today)
                 menu.addSeparator()
                 menu.addAction(action_reset)
@@ -448,9 +590,10 @@ class TopBarWindow(QMainWindow, BaseWindow):
                     self._custom_week = new_weekday
                     self.week = new_weekday
                     self._rebuild_course_buttons()
-                    logger.info(f"横版切换星期至：{new_weekday}")
+                    self.refresh_wallpaper_now(force=True)
+                    logger.info(f"横版切换课表日期至：{new_weekday}")
         except Exception as e:
-            logger.error(f"切换星期失败: {e}", exc_info=True)
+            logger.error(f"切换课表日期失败: {e}", exc_info=True)
 
     def _reset_to_today(self):
         try:
@@ -459,23 +602,25 @@ class TopBarWindow(QMainWindow, BaseWindow):
             self.week = datetime.now().isocalendar()[2]
             self._custom_week = self.week
             self._rebuild_course_buttons()
-            logger.info("横版恢复今日课表")
+            self.refresh_wallpaper_now(force=True)
+            logger.info("横版恢复真实今日课表")
         except Exception as e:
             logger.error(f"恢复今日课表失败: {e}", exc_info=True)
 
-    def _view_tomorrow(self):
+    def _open_homework(self):
         try:
-            dialog = TomorrowScheduleDialog(
-                self.week,
-                self.class_dir,
-                self.class_dir_even,
-                self.is_even_week,
-                self
-            )
-            if dialog.exec_() == QDialog.Accepted:
-                self._reset_to_today()
+            from ui.homework_window import open_homework_window
+            open_homework_window(self, owner=self)
         except Exception as e:
-            logger.error(f"查看明日课表失败: {e}", exc_info=True)
+            logger.error(f"打开作业窗口失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "打开失败", f"无法打开作业窗口：{e}")
+
+    def _open_homework_for_subject(self, subject):
+        try:
+            from ui.homework_window import open_homework_window
+            open_homework_window(self, focus_subject=subject, owner=self)
+        except Exception as e:
+            logger.error(f"打开 {subject} 作业失败: {e}", exc_info=True)
 
     # ---------- 重建课程按钮 ----------
     def _rebuild_course_buttons(self):
@@ -539,9 +684,23 @@ class TopBarWindow(QMainWindow, BaseWindow):
         self._fix_position()
 
     # ---------- 换课功能（下拉选择） ----------
+    def _is_past_period(self, button) -> bool:
+        try:
+            cfg = getattr(button, "period_cfg", None)
+            if cfg is None:
+                return False
+            now = datetime.now()
+            end_h, end_m = map(int, cfg.end_time.split(":")[:2])
+            return now.hour * 60 + now.minute > end_h * 60 + end_m
+        except Exception:
+            return False
+
     def _change_course_button(self, button, old_text):
         try:
             if not old_text:
+                return
+            if self._is_past_period(button):
+                self._open_homework_for_subject(old_text)
                 return
 
             course_list = self.all_class_name_list[:]
@@ -569,55 +728,71 @@ class TopBarWindow(QMainWindow, BaseWindow):
 
                 clicked = msg_box.clickedButton()
                 display_week = self._custom_week if self._is_custom_week else self.week
+                class_pos = getattr(button, "class_list_pos", None)
                 if clicked == btn_today:
-                    self._replace_course_scope(display_week, old_text, new_name, scope="today_only")
+                    self._replace_course_scope(display_week, old_text, new_name,
+                                               scope="today_only", index=class_pos)
                 elif clicked == btn_all:
-                    self._replace_course_scope(display_week, old_text, new_name, scope="all_weeks")
+                    self._replace_course_scope(display_week, old_text, new_name,
+                                               scope="all_weeks", index=class_pos)
                 else:
                     return
 
                 button.setText(new_name[:1] if new_name else " ")
                 button.setToolTip(new_name)
                 button.full_text = new_name
+                self.refresh_wallpaper_now(force=True)
         except Exception as e:
             logger.error(f"修改课程按钮失败: {e}", exc_info=True)
 
-    def _replace_course_scope(self, weekday, old_name, new_name, scope="today_only"):
+    def _replace_at(self, day_list, old_name, new_name, index=None):
+        if not isinstance(day_list, list):
+            return False
+        if index is not None and 0 <= index < len(day_list):
+            if day_list[index] == old_name or day_list[index] not in ("上午", "下午"):
+                day_list[index] = new_name
+                return True
+            return False
+        for i, value in enumerate(day_list):
+            if value == old_name:
+                day_list[i] = new_name
+                return True
+        return False
+
+    def _replace_course_scope(self, weekday, old_name, new_name,
+                              scope="today_only", index=None):
         try:
             if scope == "today_only":
                 # 只改视图 + 记进 config.json 当日覆盖，绝不写课表文件
                 target = self.class_dir_even if self.is_even_week else self.class_dir
                 if weekday in target:
-                    self._replace_in_list(target[weekday], old_name, new_name)
+                    self._replace_at(target[weekday], old_name, new_name, index)
                 elif weekday in self.class_dir:
-                    self._replace_in_list(self.class_dir[weekday], old_name, new_name)
+                    self._replace_at(self.class_dir[weekday], old_name, new_name, index)
                 ConfigManager().add_daily_change(
-                    weekday, old_name, new_name, self.is_even_week
+                    weekday, old_name, new_name, self.is_even_week, index=index
                 )
             elif scope == "all_weeks":
                 # 基线 + 视图一起改，然后落盘
                 for day_map in (self.class_dir, self.class_dir_even,
                                 self._base_class_dir, self._base_class_dir_even):
                     if weekday in day_map:
-                        self._replace_in_list(day_map[weekday], old_name, new_name)
+                        self._replace_at(day_map[weekday], old_name, new_name, index)
                 self._save_current_schedule()
 
             self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
             if self.class_dir_even:
                 self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
-            status = ScheduleManager.get_current_course_status(self.schedule_data, self.week)
-            if not status.get("current_course"):
-                next_course = status.get("next_course")
-                if next_course:
-                    self.wallpaper_engine.get_next_wallpaper(next_course)
-            logger.info(f"横版替换课程：{old_name} -> {new_name}，范围：{scope}")
+            self.refresh_wallpaper_now(force=True)
+            logger.info(f"横版替换课程：{old_name} -> {new_name}，范围：{scope}，index={index}")
         except Exception as e:
             logger.error(f"替换课程范围失败: {e}", exc_info=True)
 
     def _apply_daily_changes(self):
-        """把 config.json 里"今天"的换课覆盖叠加到视图上（不动基线）。"""
+        """把 config.json 里"今天/本周"的换课覆盖叠加到视图上（不动基线）。"""
         try:
-            changes = ConfigManager().get_daily_changes()
+            mgr = ConfigManager()
+            changes = mgr.get_daily_changes() + mgr.get_weekly_changes()
             for ch in changes:
                 try:
                     wd = int(ch.get("weekday", 0))
@@ -625,45 +800,62 @@ class TopBarWindow(QMainWindow, BaseWindow):
                     new_name = ch.get("new", "")
                     if not wd or not old_name or not new_name:
                         continue
+                    index = ch.get("index")
+                    index = int(index) if index is not None else None
                     target = self.class_dir_even if ch.get("even") else self.class_dir
                     if wd in target:
-                        self._replace_in_list(target[wd], old_name, new_name)
+                        self._replace_at(target[wd], old_name, new_name, index)
                     elif wd in self.class_dir:
-                        self._replace_in_list(self.class_dir[wd], old_name, new_name)
+                        self._replace_at(self.class_dir[wd], old_name, new_name, index)
                 except Exception as item_err:
-                    logger.warning(f"应用当日覆盖条目失败: {ch}, {item_err}")
+                    logger.warning(f"应用换课覆盖条目失败: {ch}, {item_err}")
             if changes:
-                logger.info(f"横版已应用当日换课覆盖 {len(changes)} 条（仅今日有效）")
+                logger.info(f"横版已应用当日/本周换课覆盖 {len(changes)} 条")
         except Exception as e:
-            logger.error(f"应用当日换课覆盖失败: {e}", exc_info=True)
+            logger.error(f"应用换课覆盖失败: {e}", exc_info=True)
 
     def _check_day_rollover(self):
-        """跨天检测：日期一变，昨天的覆盖立即作废。"""
+        """日期/单双周定时校准：跨天、校时改正日期、周数变化都会重算。"""
         try:
-            today = datetime.now().date()
-            if today == getattr(self, "_today_marker", today):
+            now = datetime.now()
+            today = now.date()
+            old_date = getattr(self, "_today_marker", None)
+            date_changed = old_date is not None and today != old_date
+            week = now.isocalendar()[2]
+            week_changed = week != getattr(self, "_actual_week", week)
+            self._actual_week = week
+            new_even = ScheduleManager.calc_is_even_week(self.schedule_data, today)
+            even_changed = new_even != getattr(self, "is_even_week", new_even)
+            if not (date_changed or week_changed or even_changed):
                 return
+
             self._today_marker = today
-            ConfigManager().clear_daily_changes()
+            mgr = ConfigManager()
+            if date_changed:
+                mgr.clear_daily_changes()
+                mgr.clear_weekly_changes_if_needed()
+                mgr.clear_display_week_override()
+                self._is_custom_week = False
+                self.week = week
+                self._custom_week = week
+                logger.info(f"横版检测到日期变化：{old_date} → {today}")
+            elif week_changed and not getattr(self, "_is_custom_week", False):
+                self.week = week
+
+            self.is_even_week = new_even
             self.class_dir = {k: list(v) for k, v in self._base_class_dir.items()}
             self.class_dir_even = {k: list(v) for k, v in self._base_class_dir_even.items()}
+            self._apply_daily_changes()
             self.schedule_data["class_dir"] = {str(k): v for k, v in self.class_dir.items()}
             if self.class_dir_even:
                 self.schedule_data["class_dir_even"] = {str(k): v for k, v in self.class_dir_even.items()}
-            ConfigManager().clear_display_week_override()
-            self._is_custom_week = False
-            self.week = datetime.now().isocalendar()[2]
-            self._custom_week = self.week
             self._rebuild_course_buttons()
-            logger.info("横版检测到跨天：已清除昨日换课覆盖")
+            self.refresh_wallpaper_now(force=True)
         except Exception as e:
-            logger.error(f"横版跨天处理失败: {e}", exc_info=True)
+            logger.error(f"横版日期校准失败: {e}", exc_info=True)
 
     def _replace_in_list(self, day_list, old_name, new_name):
-        for i in range(len(day_list)):
-            if day_list[i] == old_name:
-                day_list[i] = new_name
-                break
+        return self._replace_at(day_list, old_name, new_name, None)
 
     def _save_current_schedule(self):
         try:
@@ -696,41 +888,48 @@ class TopBarWindow(QMainWindow, BaseWindow):
             if self.week > 5:
                 return "周末愉快 🎉"
 
-            if ScheduleManager.is_school_over(self.schedule_data, current_minutes):
-                return self.class_name
-
-            status = ScheduleManager.get_current_course_status(self.schedule_data, self.week)
+            status = ScheduleManager.get_current_course_status(
+                self.schedule_data, self.week, now=now
+            )
             current_course = status.get("current_course")
             next_course = status.get("next_course")
+            period_type = status.get("period_type")
 
-            logger.debug(f"[壁纸] 当前周{self.week}，时间{now.strftime('%H:%M')}，current={current_course}, next={next_course}")
+            logger.debug(f"[壁纸] 当前周{self.week}，时间{now.strftime('%H:%M')}，"
+                         f"current={current_course}, next={next_course}")
 
             if current_course:
-                for cfg in self._course_time_configs_objs:
-                    btn = getattr(self, cfg.button_attr, None)
-                    if btn and btn.text() == current_course:
-                        try:
-                            h, m, _ = map(int, cfg.end_time.split(":"))
-                            end_minutes = h * 60 + m
-                            mins_to_end = end_minutes - current_minutes
-                            if 0 <= mins_to_end <= 15:
-                                if next_course:
-                                    return f"下节 {next_course}"
-                                else:
-                                    return f"{current_course}ing"
-                        except Exception:
-                            pass
-                        break
+                if period_type == "evening":
+                    return f"{current_course}ing"
+                period_idx = status.get("current_period_idx")
+                if period_idx is not None and 0 <= period_idx < len(self._course_time_configs_objs):
+                    cfg = self._course_time_configs_objs[period_idx]
+                    try:
+                        h, m, _ = map(int, cfg.end_time.split(":"))
+                        mins_to_end = h * 60 + m - current_minutes
+                        if 0 <= mins_to_end <= 15:
+                            return f"下节 {next_course}" if next_course else f"{current_course}ing"
+                    except Exception:
+                        pass
                 return f"{current_course}ing"
 
             if next_course:
                 return f"下节 {next_course}"
 
-            logger.debug(f"[壁纸] 无课程信息，显示班级名：{self.class_name}")
             return self.class_name
         except Exception as e:
             logger.error(f"生成壁纸文字失败: {e}", exc_info=True)
             return self.class_name
+
+    def refresh_wallpaper_now(self, force=False):
+        try:
+            text = self._get_wallpaper_text()
+            if force or text != self.last_wallpaper_text:
+                self.last_wallpaper_text = text
+                self.wallpaper_engine.get_next_wallpaper(text)
+                logger.debug(f"[壁纸] 已刷新：{text}")
+        except Exception as e:
+            logger.error(f"刷新壁纸失败: {e}", exc_info=True)
 
     # ---------- 时间更新 ----------
     def update_time(self):
@@ -738,11 +937,10 @@ class TopBarWindow(QMainWindow, BaseWindow):
             now = datetime.now()
             self.time_label.setText(now.strftime("%H:%M:%S"))
 
-            wallpaper_text = self._get_wallpaper_text()
-            if wallpaper_text != self.last_wallpaper_text:
-                self.last_wallpaper_text = wallpaper_text
-                self.wallpaper_engine.get_next_wallpaper(wallpaper_text)
-                logger.debug(f"壁纸文字变化：{wallpaper_text}")
+            if now.date() != getattr(self, "_today_marker", None):
+                self._check_day_rollover()
+
+            self.refresh_wallpaper_now()
 
             if self.week <= 5 and not ScheduleManager.is_school_over(self.schedule_data, now.hour*60+now.minute):
                 self._check_countdown_wallpaper()

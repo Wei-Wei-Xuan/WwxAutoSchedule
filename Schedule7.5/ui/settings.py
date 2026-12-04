@@ -14,7 +14,8 @@ from typing import Dict, Any
 from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel,
     QInputDialog, QMessageBox, QApplication, QDesktopWidget, QFileDialog,
-    QWidget, QCheckBox, QSpinBox, QComboBox, QDateEdit, QScrollArea
+    QWidget, QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QComboBox,
+    QDateEdit, QScrollArea
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QDate, QTimer
 from PyQt5.QtGui import QFont, QIcon
@@ -45,16 +46,15 @@ class SettingsWindow(QDialog, BaseWindow):
 
         self.setModal(False)
         # 独立顶层窗口：不能带 parent，否则会被主窗口"属主"关系绑住。
-        # 主窗口本身是置顶的，工具窗口也置顶才能稳定浮在它上面。
+        # 7.8：只有主窗口保持置顶，设置/工具窗口允许被其它窗口遮挡。
         self.setWindowFlags(
-            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint |
-            Qt.WindowStaysOnTopHint
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowMinMaxButtonsHint
         )
 
         self._init_module()
-        # 45 秒无操作自动关闭：误触后不会一直挡住主界面。
+        # 25 秒无操作自动关闭：误触后不会一直挡住主界面。
         # 只要还有其它窗口（如课表编辑器）或模态框开着，就暂缓，绝不误关。
-        self._idle_autoclose = IdleAutoClose(self, 45, guard=self._allow_idle_close)
+        self._idle_autoclose = IdleAutoClose(self, 25, guard=self._allow_idle_close)
         # 启动定时器定期检查未读消息
         self._unread_check_timer = QTimer(self)
         self._unread_check_timer.timeout.connect(self._update_feedback_button_style)
@@ -171,7 +171,7 @@ class SettingsWindow(QDialog, BaseWindow):
         self.reserve_btn4.clicked.connect(self._reserve_func4)
         self.buttons_layout.addWidget(self.reserve_btn4, 3, 0)
 
-        self.power_btn = QPushButton("⚙ 自动开关机")
+        self.power_btn = QPushButton("⚙ 自动关机设置")
         self.power_btn.clicked.connect(self._open_power_schedule)
         self.buttons_layout.addWidget(self.power_btn, 3, 1)
 
@@ -183,6 +183,11 @@ class SettingsWindow(QDialog, BaseWindow):
         self.feedback_btn = QPushButton("💬 意见反馈")
         self.feedback_btn.clicked.connect(self._open_feedback)
         self.buttons_layout.addWidget(self.feedback_btn, 4, 1)
+
+        # 行5: 横版窗口设置（缩放 / 透明度 / 鼠标穿透）
+        self.topbar_btn = QPushButton("🖥️ 横版窗口设置")
+        self.topbar_btn.clicked.connect(self._open_topbar_settings)
+        self.buttons_layout.addWidget(self.topbar_btn, 5, 0, 1, 2)
         # 初始更新样式
         self._update_feedback_button_style()
 
@@ -235,10 +240,14 @@ class SettingsWindow(QDialog, BaseWindow):
 
             cfg = ConfigManager().get_github_update()
             pending = (cfg.get("pending_version") or "").strip()
+            try:
+                interval_min = int(float(cfg.get("interval_hours", 0.5)) * 60)
+            except (TypeError, ValueError):
+                interval_min = 30
             if pending:
                 status_text = f"更新状态：v{pending} 已下载，重启后自动安装"
             elif cfg.get("enabled", True):
-                status_text = f"自动检查：已开启（每 {cfg.get('interval_hours', 6)} 小时）"
+                status_text = f"自动检查：已开启（每 {interval_min} 分钟，静默下载）"
             else:
                 status_text = "自动检查：已关闭"
             status_label = QLabel(status_text)
@@ -276,30 +285,83 @@ class SettingsWindow(QDialog, BaseWindow):
 
     # ---------- 手动检查更新 ----------
     def _manual_check_update(self, button):
+        """
+        手动检查更新。
+
+        7.8 加固：旧版把 QMessageBox 放在临时闭包里，设置窗口被 25/45 秒空闲
+        自动关闭后，信号回来时父窗口已销毁，PyQt5 会在 slot 里抛异常并 qFatal
+        闪退。这里改为绑定方法 + 无父窗口弹窗 + 检查期间暂停空闲关闭 + 超时兜底。
+        """
         app = QApplication.instance()
         gu = getattr(app, "_github_updater", None) if app else None
         if gu is None:
-            QMessageBox.information(self, "检查更新", "自动更新模块未初始化，请查看日志。")
+            QMessageBox.information(None, "检查更新", "自动更新模块未初始化，请查看日志。")
             return
-        button.setEnabled(False)
-        button.setText("检查中…")
+        if getattr(self, "_update_checking", False):
+            QMessageBox.information(None, "检查更新", "正在检查或下载中，请稍候。")
+            return
 
-        def on_finished(found, message):
-            try:
-                button.setEnabled(True)
-                button.setText("检查更新")
-            except Exception:
-                pass
-            try:
-                gu.check_finished.disconnect(on_finished)
-            except Exception:
-                pass
-            QMessageBox.information(self, "检查更新", message or "检查完成")
-
-        gu.check_finished.connect(on_finished)
-        if not gu.check_now(manual=True):
-            # 已经开始/被拒绝时 check_now 会自己发信号；这里兜底恢复按钮
+        self._update_checking = True
+        self._manual_check_button = button
+        try:
+            button.setEnabled(False)
+            button.setText("检查中…")
+        except Exception:
             pass
+        try:
+            if hasattr(self, "_idle_autoclose") and self._idle_autoclose:
+                self._idle_autoclose.stop()
+        except Exception:
+            pass
+
+        try:
+            gu.check_finished.disconnect(self._on_manual_check_finished)
+        except Exception:
+            pass
+        gu.check_finished.connect(self._on_manual_check_finished)
+
+        # 90 秒兜底：网络卡住时按钮不会永远灰着
+        if not hasattr(self, "_update_check_timeout"):
+            self._update_check_timeout = QTimer(self)
+            self._update_check_timeout.setSingleShot(True)
+            self._update_check_timeout.timeout.connect(
+                lambda: self._on_manual_check_finished(False, "检查超时，请稍后再试")
+            )
+        self._update_check_timeout.start(90 * 1000)
+
+        try:
+            gu.check_now(manual=True)
+        except Exception as e:
+            logger.error(f"手动检查更新失败：{e}", exc_info=True)
+            self._on_manual_check_finished(False, f"检查更新失败：{e}")
+
+    def _on_manual_check_finished(self, found, message):
+        try:
+            if hasattr(self, "_update_check_timeout"):
+                self._update_check_timeout.stop()
+            button = getattr(self, "_manual_check_button", None)
+            if button is not None:
+                try:
+                    button.setEnabled(True)
+                    button.setText("检查更新")
+                except RuntimeError:
+                    pass
+            self._update_checking = False
+            try:
+                app = QApplication.instance()
+                gu = getattr(app, "_github_updater", None) if app else None
+                if gu is not None:
+                    gu.check_finished.disconnect(self._on_manual_check_finished)
+            except Exception:
+                pass
+            try:
+                if hasattr(self, "_idle_autoclose") and self._idle_autoclose:
+                    self._idle_autoclose.start()
+            except Exception:
+                pass
+            QMessageBox.information(None, "检查更新", message or "检查完成")
+        except Exception as e:
+            logger.error(f"处理检查更新结果失败：{e}", exc_info=True)
 
     # ---------- 手动校时 ----------
     def _manual_time_sync(self, button):
@@ -376,6 +438,14 @@ class SettingsWindow(QDialog, BaseWindow):
         except Exception as e:
             logger.error(f"打开壁纸管理失败: {e}", exc_info=True)
             QMessageBox.critical(self, "错误", f"打开壁纸管理失败：{e}")
+
+    def _open_topbar_settings(self):
+        try:
+            dialog = TopBarSettingsDialog(self)
+            dialog.exec_()
+        except Exception as e:
+            logger.error(f"打开横版窗口设置失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "无法打开", f"打开横版窗口设置失败：{e}")
 
     def _reserve_func1(self):
         try:
@@ -548,6 +618,134 @@ def open_settings_window(main_window):
         return window
 
     return open_tool_window("settings", _create, owner=main_window, offset=18)
+
+
+class TopBarSettingsDialog(QDialog, BaseWindow):
+    """横版窗口外观设置：高度、整体缩放、透明度、鼠标穿透。"""
+
+    def __init__(self, parent=None):
+        super().__init__(None)
+        self.setModal(True)
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.Dialog)
+        self.setWindowTitle("横版窗口设置")
+        self.setFixedSize(560, 520)
+        self.setStyleSheet(f"""
+            QDialog {{ background-color: {self.theme_manager.get_background_color()}; }}
+            QLabel {{ color: {self.theme_manager.get_text_color()}; font-size: 14px; }}
+            QPushButton {{
+                background-color: {self.theme_manager.get_primary_color()};
+                color: {self.theme_manager.get_text_color()}; border: none;
+                border-radius: 6px; padding: 9px 18px; font-size: 14px;
+            }}
+            QPushButton:hover {{ background-color: {self.theme_manager.get_primary_hover()}; }}
+            QPushButton#cancel {{ background-color: #95A5A6; color: white; }}
+        """)
+
+        self.cfg = ConfigManager().get_topbar_config()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(14)
+
+        title = QLabel("🖥️ 横版窗口设置")
+        title.setStyleSheet("font-size: 20px; font-weight: bold;")
+        layout.addWidget(title)
+        hint = QLabel(
+            "调整后重启程序生效（横条窗口在启动时按这些参数创建）。\n"
+            "「鼠标穿透」会让横条完全不抢点击，开启后请用托盘图标关闭。"
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("font-size: 12px; color: #7F8C8D;")
+        layout.addWidget(hint)
+
+        # 高度
+        row1 = QHBoxLayout()
+        row1.addWidget(QLabel("横条高度："))
+        self.height_spin = QDoubleSpinBox()
+        self.height_spin.setRange(2.5, 12.0)
+        self.height_spin.setSingleStep(0.5)
+        self.height_spin.setDecimals(1)
+        self.height_spin.setSuffix(" % 屏幕高")
+        self.height_spin.setValue(float(self.cfg.get("height_percent", 5.5)))
+        self.height_spin.setMinimumHeight(38)
+        row1.addWidget(self.height_spin)
+        row1.addStretch()
+        layout.addLayout(row1)
+
+        # 缩放
+        row2 = QHBoxLayout()
+        row2.addWidget(QLabel("按钮/文字缩放："))
+        self.scale_spin = QDoubleSpinBox()
+        self.scale_spin.setRange(0.7, 2.0)
+        self.scale_spin.setSingleStep(0.1)
+        self.scale_spin.setDecimals(1)
+        self.scale_spin.setSuffix(" 倍")
+        self.scale_spin.setValue(float(self.cfg.get("scale", 1.0)))
+        self.scale_spin.setMinimumHeight(38)
+        row2.addWidget(self.scale_spin)
+        row2.addStretch()
+        layout.addLayout(row2)
+
+        # 透明度
+        row3 = QHBoxLayout()
+        row3.addWidget(QLabel("静止透明度："))
+        self.opacity_slider = QSlider(Qt.Horizontal)
+        self.opacity_slider.setRange(40, 100)
+        self.opacity_slider.setValue(int(float(self.cfg.get("opacity", 0.90)) * 100))
+        self.opacity_slider.setMinimumHeight(36)
+        row3.addWidget(self.opacity_slider, stretch=1)
+        self.opacity_label = QLabel(f"{self.opacity_slider.value()}%")
+        self.opacity_label.setFixedWidth(46)
+        row3.addWidget(self.opacity_label)
+        layout.addLayout(row3)
+        self.opacity_slider.valueChanged.connect(
+            lambda v: self.opacity_label.setText(f"{v}%")
+        )
+
+        # 鼠标穿透
+        self.click_through_check = QCheckBox("开启鼠标穿透（横条不挡后方窗口点击）")
+        self.click_through_check.setChecked(bool(self.cfg.get("click_through", False)))
+        self.click_through_check.setStyleSheet("font-size: 14px;")
+        layout.addWidget(self.click_through_check)
+
+        legend = QLabel(
+            "💡 ClassIsland 的横条也是用 Windows 的 WS_EX_LAYERED + WS_EX_TRANSPARENT\n"
+            "实现鼠标穿透，并在鼠标移入时自动降低不透明度。我们按同样思路实现。"
+        )
+        legend.setWordWrap(True)
+        legend.setStyleSheet("font-size: 12px; color: #7F8C8D; padding-top: 8px;")
+        layout.addWidget(legend)
+
+        layout.addStretch()
+        btns = QHBoxLayout()
+        btns.addStretch()
+        cancel = QPushButton("取消")
+        cancel.setObjectName("cancel")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("保存并重启")
+        save.clicked.connect(self._save)
+        btns.addWidget(cancel)
+        btns.addWidget(save)
+        layout.addLayout(btns)
+
+    def _save(self):
+        try:
+            ConfigManager().set_topbar_config(
+                height_percent=float(self.height_spin.value()),
+                scale=float(self.scale_spin.value()),
+                opacity=float(self.opacity_slider.value()) / 100.0,
+                click_through=bool(self.click_through_check.isChecked()),
+            )
+            if QMessageBox.question(
+                self, "保存成功", "横版窗口设置已保存。现在重启程序让它生效吗？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+            ) == QMessageBox.Yes:
+                from hardware.system_utils import restart_application
+                restart_application()
+            else:
+                self.accept()
+        except Exception as e:
+            logger.error(f"保存横版设置失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "保存失败", f"保存失败：{e}")
 
 
 # ================= 屏保设置窗口（保持不变，增加日志） =================

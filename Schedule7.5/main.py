@@ -117,6 +117,79 @@ def show_load_failed_dialog(error_msg):
         return 'exit'
 
 
+def install_excepthook():
+    """把未捕获异常写进日志，避免 PyQt5 在 slot 里直接 abort 后什么都不留下。"""
+    def _hook(exc_type, exc_value, exc_tb):
+        try:
+            logger.critical(
+                "未捕获异常：%s: %s",
+                exc_type.__name__, exc_value, exc_info=(exc_type, exc_value, exc_tb),
+            )
+        except Exception:
+            pass
+        try:
+            import traceback
+            traceback.print_exception(exc_type, exc_value, exc_tb)
+        except Exception:
+            pass
+    sys.excepthook = _hook
+
+
+def ensure_evening_study_config(schedule_data, schedule_path):
+    """
+    旧课表没有 evening_study_configs 时提示补录。
+    用户选择"现在配置"就打开课表编辑器（只显示晚自习卡片），
+    保存后重新读取课表；不会改动原有课程。
+    """
+    if not isinstance(schedule_data, dict):
+        return schedule_data
+    if "evening_study_configs" in schedule_data:
+        return schedule_data
+    try:
+        mgr = ConfigManager()
+        if mgr.get("evening_prompt_disabled", False):
+            return schedule_data
+    except Exception:
+        pass
+
+    msg = QMessageBox()
+    msg.setWindowTitle("需要补充晚自习时间")
+    msg.setIcon(QMessageBox.Information)
+    msg.setText(
+        "这份课表是旧版本创建的，还没有晚自习时间。\n\n"
+        "晚自习时间用于：作业窗口显示晚自习时段、主界面在放学后继续显示晚自习状态。\n"
+        "现在补充吗？原有课程和时间不会改变。"
+    )
+    btn_now = msg.addButton("现在配置", QMessageBox.YesRole)
+    btn_later = msg.addButton("稍后提醒", QMessageBox.NoRole)
+    btn_never = msg.addButton("不再提醒", QMessageBox.RejectRole)
+    msg.exec_()
+
+    clicked = msg.clickedButton()
+    if clicked == btn_never:
+        try:
+            ConfigManager().update({"evening_prompt_disabled": True})
+        except Exception:
+            pass
+        return schedule_data
+    if clicked != btn_now:
+        return schedule_data
+
+    try:
+        from ui.schedule_creator import ScheduleCreatorWindow
+        editor = ScheduleCreatorWindow(
+            is_used=False, parent=None, modal=True,
+            existing_schedule_path=schedule_path, evening_only=True,
+        )
+        editor.exec_()
+        # 无论用户是否保存，都重新读一次；保存了就是新数据，没保存就是原数据
+        return ScheduleManager.load_schedule(schedule_path)
+    except Exception as e:
+        logger.error(f"补充晚自习时间失败：{e}", exc_info=True)
+        QMessageBox.warning(None, "补充失败", f"补充晚自习时间失败：{e}")
+        return schedule_data
+
+
 def start_main_window(app):
     from ui.main_window import MainWindow
     from ui.topbar.topbar_window import TopBarWindow
@@ -152,6 +225,7 @@ def start_main_window(app):
 
     try:
         schedule_data = schedule_manager.load_schedule(schedule_file_path)
+        schedule_data = ensure_evening_study_config(schedule_data, schedule_file_path)
         ThemeManager().randomize_theme()
         info("已随机应用主题配色")
 
@@ -298,6 +372,7 @@ def sync_app_version_with_build():
 def main():
     # 初始化日志（放在最前面）
     init_logging()
+    install_excepthook()
     logger.info(f"程序启动，版本 {APP_VERSION}")
     logger.info("=" * 60)
 

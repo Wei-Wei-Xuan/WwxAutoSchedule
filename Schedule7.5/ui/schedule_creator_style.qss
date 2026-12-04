@@ -33,9 +33,9 @@ QScrollArea {
     background-color: transparent;
 }
 QScrollBar:vertical {
-    width: 12px;
+    width: 22px;
     background: #e0e4e8;
-    border-radius: 6px;
+    border-radius: 11px;
 }
 QScrollBar::handle:vertical {
     background: #4a90d9;
@@ -72,10 +72,10 @@ QLabel {
 QLineEdit, QComboBox, QDateEdit, QTimeEdit {
     background-color: white;
     border: 1px solid #bcc3cd;
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 14px;
-    min-height: 28px;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 15px;
+    min-height: 38px;
 }
 QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QTimeEdit:focus {
     border-color: #4a90d9;
@@ -98,10 +98,11 @@ QPushButton {
     background-color: #4a90d9;
     color: white;
     border: none;
-    border-radius: 6px;
-    padding: 8px 20px;
-    font-size: 14px;
+    border-radius: 8px;
+    padding: 10px 20px;
+    font-size: 15px;
     font-weight: bold;
+    min-height: 40px;
 }
 QPushButton:hover {
     background-color: #357abd;

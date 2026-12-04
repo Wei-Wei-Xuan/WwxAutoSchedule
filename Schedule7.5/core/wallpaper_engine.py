@@ -146,24 +146,32 @@ class WallpaperEngine:
             self.last_date
         )
 
+    def refresh_styles(self):
+        """重新扫描 AppData + Resource 的风格目录（导入/删除后调用）。"""
+        self.styles_config = self._load_all_styles()
+        return self.styles_config
+
     def _get_available_styles(self) -> List[str]:
         return list(self.styles_config.keys())
 
     def _choose_style_for_today(self) -> str:
+        styles = self._get_available_styles()
+        if not styles:
+            return ""
         if self.mode == "random":
-            styles = self._get_available_styles()
-            if not styles:
-                return ""
             return random.choice(styles)
-        else:
-            if self.mode in self.styles_config:
-                return self.mode
-            else:
-                styles = self._get_available_styles()
-                return random.choice(styles) if styles else ""
+        if self.mode in self.styles_config:
+            return self.mode
+        # custom 被用户删空、或旧风格被删掉：回退到内置随机，而不是卡住不换壁纸
+        return random.choice(styles)
 
     def _initialize_day(self):
         today = datetime.now().date().isoformat()
+        # 当前风格失效（最常见：用户把自定义壁纸全删了）时，即使今天已经初始化过
+        # 也要重新选一个可用风格；否则 get_next_wallpaper 永远返回 False，程序看起来像卡死。
+        if self.current_style not in self.styles_config:
+            self.last_date = ""
+            self.used_indices = []
         if self.last_date != today:
             self.last_date = today
             self.used_indices = []
@@ -171,6 +179,14 @@ class WallpaperEngine:
             if not chosen:
                 logger.warning("没有可用的壁纸风格")
                 return False
+            # custom 被删空 / 指定风格被删：把 mode 一并改回 random，
+            # 否则界面会一直显示"自定义壁纸"，用户以为没生效。
+            if self.mode == "custom" and "custom" not in self.styles_config:
+                self.mode = "random"
+                try:
+                    self.config_mgr.set_wallpaper_mode("random")
+                except Exception:
+                    pass
             self.current_style = chosen
             self._save_state()
             logger.info(f"今日壁纸风格: {chosen}，共 {len(self.styles_config[chosen]['image_files'])} 张")
@@ -232,8 +248,21 @@ class WallpaperEngine:
 
         if self.current_style not in self.styles_config:
             logger.warning(f"当前风格 {self.current_style} 不存在，回退随机")
-            return None
-        return self.styles_config[self.current_style]
+            chosen = self._choose_style_for_today()
+            if not chosen:
+                return None
+            self.current_style = chosen
+            self.last_date = datetime.now().date().isoformat()
+            self.used_indices = []
+            if self.mode == "custom":
+                self.mode = "random"
+                try:
+                    self.config_mgr.set_wallpaper_mode("random")
+                except Exception:
+                    pass
+            self._save_state()
+            logger.info(f"壁纸已自动回退到可用风格：{chosen}")
+        return self.styles_config.get(self.current_style)
 
     def get_next_wallpaper(self, course_name: str) -> bool:
         logger.debug(f"壁纸模式: enabled={self.wallpaper_enabled}, text_only={self.text_only}, mode={self.mode}")
@@ -249,11 +278,16 @@ class WallpaperEngine:
         self.text_only = self.config_mgr.is_wallpaper_text_only()
 
         if not self._initialize_day():
+            logger.warning("没有可用的壁纸风格，尝试恢复原始壁纸")
+            if self.original_wallpaper and os.path.exists(self.original_wallpaper):
+                return set_wallpaper(self.original_wallpaper)
             return False
 
         style_config = self._get_style_config()
         if style_config is None:
-            logger.warning("没有可用的壁纸风格")
+            logger.warning("没有可用的壁纸风格，尝试恢复原始壁纸")
+            if self.original_wallpaper and os.path.exists(self.original_wallpaper):
+                return set_wallpaper(self.original_wallpaper)
             return False
 
         if style_config.get("_is_text_only", False):
