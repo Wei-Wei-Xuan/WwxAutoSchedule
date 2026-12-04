@@ -35,7 +35,9 @@
 - 已过课程配作业、查看今日作业、自动关机重做、横版缩放/穿透。
 - 自动更新 6h→30min、手动检查加固、全局异常日志。
 - 测试：`tests/test_78_features.py` 9 项全绿；壁纸/UI/更新回归通过。
-- 说明：`_docs/releases/v7.8.md`。
+- 说明：`_docs/releases/v7.8.md`、`_docs/changes/2026-12-04-v7.8-用户TODO修复.md`。
+- 已发布：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.8>
+  （update_v7.8.zip / Setup_v7.8.exe / WebSetup_v7.8.exe / latest.json）。
 
 ### T5 · GitHub Releases 跨网自动更新（v7.6 已发布）
 
