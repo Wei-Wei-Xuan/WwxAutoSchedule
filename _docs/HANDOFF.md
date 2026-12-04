@@ -35,13 +35,13 @@ GitHub 仓库公开：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule>（main�
 |---|---|
 | 仓库 | `Wei-Wei-Xuan/WwxAutoSchedule`（public） |
 | Release | `v7.8`：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.8> |
-| 更新包 | `update_v7.8.zip`，117.0 MB，SHA-256 `ef5f3188b4b5b78c…` |
+| 更新包 | `update_v7.8.zip`，117.1 MB，SHA-256 `a0764f12f794be0d…` |
 | 离线安装包 | `WwxAutoSchedule_Setup_v7.8.exe`，117.4 MB（自研安装器） |
 | 联网安装包 | `WwxAutoSchedule_WebSetup_v7.8.exe`，335 KB（运行时下载最新版） |
 | 备用清单 | `latest.json`、`update_v7.8.zip.sha256` |
 
 已发布并验证资产：<https://github.com/Wei-Wei-Xuan/WwxAutoSchedule/releases/tag/v7.8>
-（update_v7.8.zip 122,733,380 B / Setup 123,068,748 B / WebSetup 343,040 B）。
+（update_v7.8.zip 122,736,031 B / Setup 123,071,399 B / WebSetup 343,040 B）。
 v7.6 的真机安装成功记录仍有效（自研安装器、快捷方式、壁纸功能都正常）。
 
 ---
