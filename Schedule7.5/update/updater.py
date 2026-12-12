@@ -65,6 +65,9 @@ MAX_DOWNLOAD_ATTEMPTS = 3
 MIN_FREE_SPACE = 200 * 1024 * 1024
 RETRY_COOLDOWN_SECONDS = 120      # 同一版本失败后，多久内不再重试
 PARENT_WAIT_SECONDS = 90          # 更新脚本等待主程序退出的上限
+# 同一版本最多自动尝试安装几次。安装失败时更新脚本会重启旧版本，
+# 旧版本启动后又看到同一个 meta.json 就会再试 —— 没有上限就是"重启→再装"死循环。
+MAX_INSTALL_ATTEMPTS = 2
 
 
 class _HashMismatch(Exception):
@@ -147,6 +150,7 @@ class Updater(QObject):
         self.BACKUP_DIR = os.path.join(self.UPDATE_DIR, "backup")
         self._inflight_path = os.path.join(self.UPDATE_DIR, ".inflight")
         self._applied_path = os.path.join(self.UPDATE_DIR, "applied.json")
+        self._attempts_path = os.path.join(self.UPDATE_DIR, "install_attempts.json")
 
         os.makedirs(self.DOWNLOAD_DIR, exist_ok=True)
         os.makedirs(self.BACKUP_DIR, exist_ok=True)
@@ -201,6 +205,118 @@ class Updater(QObject):
 
     def is_updating(self) -> bool:
         return self._is_updating
+
+    # ================= 安装尝试次数 / 安装目录可写性 =================
+    def _read_attempts(self) -> dict:
+        try:
+            with open(self._attempts_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _attempt_count(self, version: str) -> int:
+        data = self._read_attempts()
+        if str(data.get("version") or "") != str(version):
+            return 0
+        try:
+            return int(data.get("count") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _bump_attempts(self, version: str) -> int:
+        count = self._attempt_count(version) + 1
+        data = {
+            "version": str(version),
+            "count": count,
+            "last": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        try:
+            with open(self._attempts_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning(f"[更新] 记录安装尝试次数失败：{e}")
+        return count
+
+    def _clear_attempts(self):
+        try:
+            if os.path.exists(self._attempts_path):
+                os.remove(self._attempts_path)
+        except Exception as e:
+            logger.debug(f"[更新] 清除安装尝试次数失败：{e}")
+
+    def install_dir_writable(self) -> bool:
+        """
+        自动更新要"重命名整个程序目录 + 拷入新版本"，因此父目录和程序目录都必须可写。
+        Program Files 下的非提权进程两者都没有权限 —— 这是旧版无限重启的根因。
+        """
+        try:
+            exe_dir = self._get_exe_dir().rstrip("\\/")
+            parent = os.path.dirname(exe_dir)
+            for where in (parent, exe_dir):
+                if not where or not os.path.isdir(where):
+                    return False
+                probe = os.path.join(where, f".wwx_probe_{os.getpid()}_{int(time.time())}")
+                os.makedirs(probe)
+                os.rmdir(probe)
+            return True
+        except Exception as e:
+            logger.warning(f"[更新] 程序目录不可写：{e}")
+            return False
+
+    def _quarantine_package(self, zip_path: str, meta_path: str, version: str, reason: str):
+        """连续失败后把包改名留档并删掉 meta.json，避免每次启动都再试一遍。"""
+        try:
+            stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+            failed_path = f"{zip_path}.failed_{stamp}"
+            os.replace(zip_path, failed_path)
+            logger.error(f"[更新] {version} 自动安装已暂停（{reason}）；更新包已改名：{failed_path}")
+        except Exception as e:
+            logger.error(f"[更新] 隔离更新包失败：{e}")
+        try:
+            if os.path.exists(meta_path):
+                os.remove(meta_path)
+        except Exception:
+            pass
+        self._clear_attempts()
+        # 让 GitHub 通道也别再反复下同一个坏版本
+        try:
+            self._get_config_mgr().set_github_update(skipped_version=str(version))
+        except Exception as e:
+            logger.debug(f"[更新] 记录跳过的版本失败：{e}")
+
+    def consume_failure_notice(self) -> Optional[dict]:
+        """取走更新脚本写的 last_failure.json（用于启动后提示用户）。"""
+        path = os.path.join(self.UPDATE_DIR, "last_failure.json")
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            os.remove(path)
+            return data if isinstance(data, dict) else None
+        except Exception as e:
+            logger.debug(f"[更新] 读取失败提示失败：{e}")
+            return None
+
+    def _notify_install_problem(self, message: str):
+        logger.error(f"[更新] {message}")
+        try:
+            self.update_status.emit(message)
+        except Exception:
+            pass
+        try:
+            # 主程序在跑就直接弹托盘气泡，不打断上课
+            from PyQt5.QtWidgets import QApplication
+            app = QApplication.instance()
+            window = getattr(app, "_main_window", None) if app else None
+            tray = getattr(window, "tray_icon", None) if window else None
+            if tray is not None:
+                from PyQt5.QtWidgets import QSystemTrayIcon
+                tray.showMessage("自动更新未完成", message, QSystemTrayIcon.Warning, 10000)
+        except Exception:
+            pass
+
 
     # ================= 入口：收到广播 =================
     def on_update_available(self, msg):
@@ -283,8 +399,31 @@ class Updater(QObject):
                 os.remove(meta_path)
                 return False
 
+            attempts = self._attempt_count(version)
+            if attempts >= MAX_INSTALL_ATTEMPTS:
+                self._quarantine_package(
+                    zip_path, meta_path, version, f"已连续失败 {attempts} 次"
+                )
+                self._notify_install_problem(
+                    f"自动更新 {version} 连续失败 {attempts} 次，已暂停自动安装。"
+                    "请运行新版本安装包手动升级。"
+                )
+                return False
+
+            if not self.install_dir_writable():
+                attempts = self._bump_attempts(version)
+                message = (
+                    "自动更新无法写入程序目录（程序可能装在 Program Files 等受保护位置）。"
+                    "请运行新版安装包重新安装一次；8.0 起安装器会把程序放到可自动更新的位置。"
+                )
+                self._notify_install_problem(message)
+                if attempts >= MAX_INSTALL_ATTEMPTS:
+                    self._quarantine_package(zip_path, meta_path, version, "程序目录不可写")
+                return False
+
             if not self._begin_update(version):
                 return False
+            self._bump_attempts(version)
 
             logger.info(f"[启动自检] 发现待应用更新 {version}，开始安装")
             self.update_status.emit(f"发现待应用更新 {version}，正在安装…")
@@ -318,8 +457,14 @@ class Updater(QObject):
                 data = json.load(f)
             version = str(data.get("version") or "").strip()
             if version:
-                self._get_config_mgr().set_app_version(version)
+                ok = self._get_config_mgr().set_app_version(version)
                 logger.info(f"[更新] 已确认新版本生效：{version}（{data.get('ts', '')}）")
+                if ok:
+                    # 关键：新版本一旦确认生效，必须把 meta.json / 更新包 / 尝试次数
+                    # 全部清掉。否则下次启动的"启动自检"还会把同一个包装一遍，
+                    # 表现就是"打开→替换→再打开"永远停不下来。
+                    self.mark_update_processed()
+                    self._clear_attempts()
             os.remove(self._applied_path)
             return version or None
         except Exception as e:
@@ -383,6 +528,15 @@ class Updater(QObject):
     def _do_update(self, version: str, zip_url: Optional[str], sha256: str, worker,
                    expected_size: int = 0, alt_urls=None):
         try:
+            # 先确认装得进去，再决定下不下载。Program Files 下的非提权进程
+            # 既不能重命名安装目录也不能写父目录，硬装只会重启后继续失败。
+            if not self.install_dir_writable():
+                worker.complete.emit(
+                    False,
+                    "程序目录不可写，无法自动安装更新；请运行新版安装包重新安装一次",
+                )
+                return
+
             zip_path = os.path.join(self.UPDATE_DIR, f"update_v{version}.zip")
 
             if zip_url:
@@ -954,15 +1108,42 @@ def rename_with_retry(src, dst, max_retries=5, delay=1.0):
     return False
 
 
-def start_app():
+def start_app(skip_update=False):
     try:
         if os.path.exists(MAIN_EXE):
-            subprocess.Popen([MAIN_EXE], cwd=os.path.dirname(MAIN_EXE))
-            log("已启动新版本：%s" % MAIN_EXE)
+            args = [MAIN_EXE]
+            if skip_update:
+                # 关键：安装失败后必须让重启的旧版本"这次别再自动装"，
+                # 否则它一起动又看到 meta.json，立刻再走一遍更新 → 无限重启。
+                args.append("--skip-auto-update")
+            subprocess.Popen(args, cwd=os.path.dirname(MAIN_EXE))
+            log("已启动程序：%s%s" % (MAIN_EXE, "（本次跳过自动更新）" if skip_update else ""))
         else:
             log("错误：主程序不存在 %s" % MAIN_EXE)
     except Exception as e:
         log("启动程序失败：%s" % e)
+
+
+def write_failure(reason):
+    try:
+        path = os.path.join(UPDATE_DIR, "last_failure.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": VERSION,
+                       "reason": reason,
+                       "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                      f, ensure_ascii=False)
+        log("已写 last_failure.json：%s" % reason)
+    except Exception as e:
+        log("写 last_failure.json 失败：%s" % e)
+
+
+def clear_failure():
+    try:
+        path = os.path.join(UPDATE_DIR, "last_failure.json")
+        if os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
 
 
 def write_applied():
@@ -1040,10 +1221,12 @@ def main():
         staging = stage_new_version()
         if staging and atomic_replace(staging):
             write_applied()
+            clear_failure()
             start_app()
         else:
-            log("更新失败，启动原版本")
-            start_app()
+            write_failure("无法替换程序目录（常见原因：程序装在 Program Files，当前用户没有写权限）")
+            log("更新失败，启动原版本（本次跳过自动更新）")
+            start_app(skip_update=True)
         log("更新子进程结束")
         log("=" * 60)
         return

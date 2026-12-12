@@ -30,8 +30,12 @@ from PyQt5.QtGui import QFont, QIcon
 from ui.base_window import BaseWindow
 from ui.theme_manager import ThemeManager
 from ui.dialogs import SwitchWeekdayDialog
+from ui.marquee import MarqueeLabel
+from ui.progress_line import ProgressLine
+from ui.tray_utils import hide_from_taskbar
 from core.schedule_manager import ScheduleManager
 from core.config_manager import ConfigManager
+from core.homework_store import HomeworkStore
 from core.wallpaper_engine import WallpaperEngine
 from hardware.system_utils import set_wallpaper, restart_application
 from config import DEFAULT_SCREENSAVER_CONFIG, DEFAULT_COURSE_NAMES, DEFAULT_TOPBAR_CONFIG
@@ -87,9 +91,15 @@ class CourseSelectDialog(QDialog):
 class TopBarWindow(QMainWindow, BaseWindow):
     """屏幕顶部横条主窗口（最终版）"""
 
-    def __init__(self, schedule_data=None, parent=None):
+    def __init__(self, schedule_data=None, parent=None, evening_mode: bool = False):
         super().__init__(parent)
         self.logger = logger
+        # 8.0：晚自习模式 —— 横条只显示「时间 / 滚动作业 / 设置」，
+        # 到了晚自习结束时间会自动换回竖版主窗口。
+        self.evening_mode = bool(evening_mode)
+        self._taskbar_hidden = False
+        self._homework_store = HomeworkStore()
+        self._marquee_tick = 0
 
         self.schedule_data = schedule_data or {}
         self.class_name = self.schedule_data.get('class_name', '未知班级')
@@ -181,6 +191,11 @@ class TopBarWindow(QMainWindow, BaseWindow):
         # 设置按钮星号刷新定时器
         self._setup_star_timer()
 
+        # 8.0：定时检查晚自习边界（横条 → 晚自习横条 / 晚自习横条 → 普通窗口）
+        self._evening_timer = QTimer(self)
+        self._evening_timer.timeout.connect(self._check_evening_transition)
+        self._evening_timer.start(5000)
+
         # 【修复】收到消息时立即更新设置按钮星号
         try:
             from network.network_manager import NetworkManager
@@ -194,7 +209,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
 
     # ---------- UI 构建 ----------
     def _init_ui(self):
-        self.setWindowTitle('Wwx 自动课表 (横条版)')
+        self.setWindowTitle('Wwx 自动课表 (横条版) 8.0')
         self.setWindowIcon(QIcon(self._get_resource_path('icon.ico')))
 
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -225,10 +240,31 @@ class TopBarWindow(QMainWindow, BaseWindow):
         """)
         self.setCentralWidget(central_widget)
 
+        # 8.0：顶部 2 像素进度线（上课进度 / 课间进度），叠在横条上沿，
+        # 不占布局高度 —— 教室屏幕上位置很宝贵。
+        self.progress_line = ProgressLine(central_widget, 2)
+        self.progress_line.setGeometry(12, 2, 1, 2)
+        self.progress_line.hide()
+
         main_layout = QHBoxLayout(central_widget)
         main_layout.setContentsMargins(10, 4, 10, 4)
         main_layout.setSpacing(6)
 
+        if self.evening_mode:
+            self._build_evening_ui(main_layout)
+        else:
+            self._build_day_ui(main_layout)
+
+        self._fix_position()
+
+        # 穿透状态要等窗口句柄创建后再设置
+        QTimer.singleShot(0, lambda: self.apply_click_through(
+            bool(self.topbar_cfg.get("click_through", False)), show_hint=False
+        ))
+        self._setup_tray_icon()
+
+    def _build_day_ui(self, main_layout):
+        """白天的横条：时间 + 课程按钮 + 设置/切换模式。"""
         main_layout.addStretch()
 
         self.time_label = QLabel("00:00:00")
@@ -237,6 +273,8 @@ class TopBarWindow(QMainWindow, BaseWindow):
         self.time_label.setMinimumWidth(110)
         self.time_label.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(self.time_label)
+
+        self._add_countdown_label(main_layout)
 
         main_layout.addSpacing(10)
 
@@ -273,13 +311,146 @@ class TopBarWindow(QMainWindow, BaseWindow):
 
         main_layout.addStretch()
 
-        self._fix_position()
+    def _build_evening_ui(self, main_layout):
+        """
+        晚自习横条：最左时间、中间滚动当天作业、最右设置按钮。
+        课程按钮在晚自习模式下不出现，配作业的入口统一放进「设置」。
+        """
+        font_size = max(16, int(self.window_height * 0.42))
 
-        # 穿透状态要等窗口句柄创建后再设置
-        QTimer.singleShot(0, lambda: self.apply_click_through(
-            bool(self.topbar_cfg.get("click_through", False)), show_hint=False
-        ))
-        self._setup_tray_icon()
+        self.time_label = QLabel("00:00:00")
+        self.time_label.setFont(QFont("SimHei", font_size, QFont.Bold))
+        self.time_label.setStyleSheet("color: #FFFFFF; background: transparent;")
+        self.time_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.time_label.setMinimumWidth(int(self.window_height * 1.9))
+        main_layout.addWidget(self.time_label)
+
+        self._add_countdown_label(main_layout)
+
+        self.homework_marquee = MarqueeLabel(
+            text="",
+            font_size=int(self.topbar_cfg.get("homework_font_size", 28)),
+            speed=float(self.topbar_cfg.get("homework_scroll_speed", 70)),
+            color=str(self.topbar_cfg.get("homework_text_color", "#FFFFFF")),
+        )
+        self.homework_marquee.setToolTip("点击打开「晚自习 · 当日作业」")
+        self.homework_marquee.clicked.connect(self._open_homework)
+        main_layout.addWidget(self.homework_marquee, stretch=1)
+        self._refresh_homework_marquee()
+
+        self.btn_setting = QPushButton("⚙")
+        self.btn_setting.setFixedSize(self.btn_size, self.btn_size)
+        self.btn_setting.setStyleSheet(self.theme_manager.get_am_pm_btn_style())
+        self.btn_setting.setToolTip("设置（含「配置今日作业」和作业字幕调整）")
+        self.btn_setting.clicked.connect(self._open_settings)
+        main_layout.addWidget(self.btn_setting)
+
+        # 晚自习横条铺满屏幕宽度，作业才有地方滚
+        screen = QDesktopWidget().availableGeometry()
+        self.setFixedSize(max(420, int(screen.width() * 0.96)), self.window_height)
+
+    # ---------- 晚自习作业字幕 ----------
+    def _add_countdown_label(self, main_layout):
+        """时间右边的「- 距下课 12:34」；课间显示「距上课」。"""
+        self.countdown_label = QLabel("")
+        self.countdown_label.setFont(
+            QFont("SimHei", max(11, int(self.window_height * 0.24)), QFont.Bold)
+        )
+        self.countdown_label.setStyleSheet("color: #CFE8FF; background: transparent;")
+        self.countdown_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.countdown_label.setMinimumWidth(int(self.window_height * 2.2))
+        self.countdown_label.hide()
+        main_layout.addWidget(self.countdown_label)
+
+    def _layout_progress_line(self):
+        """进度线贴着横条上沿，左右各留 12 px 圆角余量。"""
+        try:
+            if not hasattr(self, "progress_line") or self.progress_line is None:
+                return
+            width = self.centralWidget().width()
+            self.progress_line.setGeometry(12, 2, max(0, width - 24), 2)
+        except Exception as e:
+            logger.debug(f"布局进度线失败：{e}")
+
+    def _update_countdown(self, now=None):
+        """每秒刷新「距下课 / 距上课」和顶部 2 像素进度线。"""
+        if not hasattr(self, "countdown_label"):
+            return
+        try:
+            now = now or datetime.now()
+            if self.week > 5:
+                self.countdown_label.hide()
+                self.progress_line.hide()
+                return
+            info = ScheduleManager.get_period_countdown(self.schedule_data, now)
+            if not info:
+                self.countdown_label.hide()
+                self.progress_line.hide()
+                return
+            seconds = max(0, int(info.get("seconds", 0)))
+            minutes, secs = divmod(seconds, 60)
+            self.countdown_label.setText(
+                f"- {info.get('label', '')} {minutes:02d}:{secs:02d}"
+            )
+            self.countdown_label.show()
+            self.progress_line.set_value(float(info.get("progress", 0.0)))
+            self._layout_progress_line()
+            self.progress_line.show()
+            self.progress_line.raise_()
+        except Exception as e:
+            logger.error(f"刷新倒计时失败：{e}", exc_info=True)
+
+    def _refresh_homework_marquee(self):
+        """重新读取 homework.json，把当天作业拼成一条字幕。"""
+        try:
+            if not hasattr(self, "homework_marquee"):
+                return
+            self._homework_store.reload()
+            subjects = ScheduleManager.get_day_courses(self.schedule_data)
+            text = self._homework_store.build_marquee_text(subjects)
+            if text:
+                self.homework_marquee.set_text("📚 今日作业　" + text)
+            else:
+                self.homework_marquee.set_text(
+                    "📝 今天还没有配置作业 · 点这里配置", placeholder=True
+                )
+        except Exception as e:
+            logger.error(f"刷新作业字幕失败：{e}", exc_info=True)
+
+    def apply_homework_display(self):
+        """设置里改了字号/速度后立即生效（不用重启）。"""
+        if not hasattr(self, "homework_marquee"):
+            return
+        try:
+            cfg = ConfigManager().get_topbar_config()
+            self.homework_marquee.set_style(
+                font_size=int(cfg.get("homework_font_size", 28)),
+                speed=float(cfg.get("homework_scroll_speed", 70)),
+                color=str(cfg.get("homework_text_color", "#FFFFFF")),
+            )
+            self._refresh_homework_marquee()
+        except Exception as e:
+            logger.error(f"应用作业字幕设置失败：{e}", exc_info=True)
+
+    def _check_evening_transition(self):
+        """晚自习开始/结束时切换窗口形态（两种横条都要检查）。"""
+        try:
+            from ui.evening_switch import (
+                should_show_evening_bar, leave_evening_mode, switch_to_evening_bar,
+            )
+            active = should_show_evening_bar(self.schedule_data)
+            if active == self.evening_mode:
+                return
+            self._evening_timer.stop()
+            if active:
+                logger.info("晚自习开始，切换为晚自习横条")
+                switch_to_evening_bar(self)
+            else:
+                logger.info("晚自习结束，切回普通主窗口")
+                leave_evening_mode(self)
+        except Exception as e:
+            logger.error(f"晚自习边界切换失败：{e}", exc_info=True)
+
 
     # ---------- 横条外观 / 鼠标穿透 ----------
     def apply_click_through(self, enabled: bool, show_hint: bool = True):
@@ -343,11 +514,13 @@ class TopBarWindow(QMainWindow, BaseWindow):
             icon_path = self._get_resource_path("icon.ico")
             icon = QIcon(icon_path) if os.path.exists(icon_path) else self.windowIcon()
             self.tray_icon = QSystemTrayIcon(icon, self)
-            self.tray_icon.setToolTip("Wwx 自动课表（横条）")
+            self.tray_icon.setToolTip("Wwx 自动课表（横条）8.0")
             menu = QMenu()
             show_action = menu.addAction("显示 / 隐藏横条")
             show_action.triggered.connect(self._toggle_tray_visibility)
             menu.addSeparator()
+            homework_action = menu.addAction("📝 配置今日作业")
+            homework_action.triggered.connect(self._open_homework)
             self.tray_through_action = menu.addAction("鼠标穿透")
             self.tray_through_action.setCheckable(True)
             self.tray_through_action.setChecked(bool(self.topbar_cfg.get("click_through", False)))
@@ -369,6 +542,7 @@ class TopBarWindow(QMainWindow, BaseWindow):
             if self.isVisible():
                 self.hide()
             else:
+                self.showNormal()
                 self.show()
                 self.raise_()
                 self.activateWindow()
@@ -386,6 +560,14 @@ class TopBarWindow(QMainWindow, BaseWindow):
         except Exception:
             pass
         super().enterEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 8.0：任务栏里不再留图标，只保留托盘
+        if not self._taskbar_hidden:
+            self._taskbar_hidden = hide_from_taskbar(self)
+        self._layout_progress_line()
+        self._update_countdown()
 
     def leaveEvent(self, event):
         try:
@@ -421,6 +603,8 @@ class TopBarWindow(QMainWindow, BaseWindow):
             for i in reversed(range(layout.count())):
                 widget = layout.itemAt(i).widget()
                 keep = [self.time_label]
+                if hasattr(self, 'countdown_label') and self.countdown_label:
+                    keep.append(self.countdown_label)
                 if hasattr(self, 'banner_widget') and self.banner_widget:
                     keep.append(self.banner_widget)
                 if hasattr(self, 'btn_setting') and self.btn_setting:
@@ -625,12 +809,18 @@ class TopBarWindow(QMainWindow, BaseWindow):
     # ---------- 重建课程按钮 ----------
     def _rebuild_course_buttons(self):
         try:
+            # 晚自习横条没有课程按钮，日期变化时只需要刷新作业字幕
+            if self.evening_mode:
+                self._refresh_homework_marquee()
+                return
             central = self.centralWidget()
             main_layout = central.layout()
 
             keep_widgets = []
             if hasattr(self, 'time_label') and self.time_label:
                 keep_widgets.append(self.time_label)
+            if hasattr(self, 'countdown_label') and self.countdown_label:
+                keep_widgets.append(self.countdown_label)
             if hasattr(self, 'banner_widget') and self.banner_widget:
                 keep_widgets.append(self.banner_widget)
             if hasattr(self, 'btn_setting') and self.btn_setting:
@@ -674,14 +864,15 @@ class TopBarWindow(QMainWindow, BaseWindow):
     def _fix_position(self):
         try:
             screen = QDesktopWidget().availableGeometry()
-            x = (screen.width() - self.width()) // 2
-            self.move(x, 0)
+            x = screen.left() + (screen.width() - self.width()) // 2
+            self.move(x, screen.top())
         except Exception as e:
             logger.error(f"固定位置失败: {e}", exc_info=True)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fix_position()
+        self._layout_progress_line()
 
     # ---------- 换课功能（下拉选择） ----------
     def _is_past_period(self, button) -> bool:
@@ -936,11 +1127,18 @@ class TopBarWindow(QMainWindow, BaseWindow):
         try:
             now = datetime.now()
             self.time_label.setText(now.strftime("%H:%M:%S"))
+            self._update_countdown(now)
 
             if now.date() != getattr(self, "_today_marker", None):
                 self._check_day_rollover()
 
             self.refresh_wallpaper_now()
+
+            # 晚自习横条：作业可能刚在别的窗口改过，每 5 秒重读一次
+            if self.evening_mode and hasattr(self, "homework_marquee"):
+                self._marquee_tick += 1
+                if self._marquee_tick % 5 == 0:
+                    self._refresh_homework_marquee()
 
             if self.week <= 5 and not ScheduleManager.is_school_over(self.schedule_data, now.hour*60+now.minute):
                 self._check_countdown_wallpaper()
@@ -1005,7 +1203,8 @@ class TopBarWindow(QMainWindow, BaseWindow):
             style = self.theme_manager.get_normal_btn_style((0,0,1,1))
             for btn in self.course_buttons:
                 btn.setStyleSheet(style)
-            self.switch_mode_btn.setStyleSheet(self.theme_manager.get_normal_btn_style())
+            if hasattr(self, "switch_mode_btn") and self.switch_mode_btn:
+                self.switch_mode_btn.setStyleSheet(self.theme_manager.get_normal_btn_style())
             self.btn_setting.setStyleSheet(self.theme_manager.get_am_pm_btn_style())
         except Exception as e:
             logger.error(f"刷新主题失败: {e}", exc_info=True)
@@ -1017,6 +1216,11 @@ class TopBarWindow(QMainWindow, BaseWindow):
             current = config_mgr.get_window_mode()
             new_mode = "topbar" if current == "vertical" else "vertical"
             config_mgr.set_window_mode(new_mode)
+            try:
+                from ui.evening_switch import mark_manual_window_mode
+                mark_manual_window_mode()
+            except Exception:
+                pass
             logger.info(f"切换窗口模式至：{new_mode}")
             restart_application()
         except Exception as e:

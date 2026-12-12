@@ -152,6 +152,129 @@ class ScheduleManager:
         return result
 
     @staticmethod
+    def get_evening_periods(schedule_data: Dict[str, Any]) -> list:
+        """公开入口：晚自习各节的时间（分钟数），供 UI 与自动切换逻辑复用。"""
+        return ScheduleManager._parse_evening_times(schedule_data)
+
+    @staticmethod
+    def get_evening_span(schedule_data: Dict[str, Any]):
+        """
+        晚自习整体跨度：第一节课开始 → 最后一节结束（分钟数）。
+        中间的小课间也算在晚自习里，避免 19:50-20:00 这种 10 分钟空档来回切窗口。
+        没有配置晚自习时返回 None。
+        """
+        periods = ScheduleManager._parse_evening_times(schedule_data)
+        if not periods:
+            return None
+        return min(p["start"] for p in periods), max(p["end"] for p in periods)
+
+    @staticmethod
+    def is_in_evening_study(schedule_data: Dict[str, Any],
+                            now: Optional[datetime] = None) -> bool:
+        """当前是否处于晚自习时段（8.0：主窗口自动切横版用）。"""
+        span = ScheduleManager.get_evening_span(schedule_data)
+        if not span:
+            return False
+        now = now or datetime.now()
+        current_minutes = now.hour * 60 + now.minute
+        return span[0] <= current_minutes < span[1]
+
+    @staticmethod
+    def get_day_courses(schedule_data: Dict[str, Any], target_date: date = None) -> list:
+        """某一天要上的课程（按课表顺序，去掉"上午/下午"与空位）。"""
+        target = target_date or date.today()
+        weekday = target.isocalendar()[2]
+        is_even = ScheduleManager.calc_is_even_week(schedule_data, target)
+        key = "class_dir_even" if is_even else "class_dir"
+        day_list = (schedule_data.get(key) or {}).get(str(weekday)) or []
+        if not day_list and is_even:
+            day_list = (schedule_data.get("class_dir") or {}).get(str(weekday)) or []
+        return [c for c in day_list if c and c not in ("上午", "下午")]
+
+    @staticmethod
+    def _clock_to_seconds(text) -> Optional[int]:
+        """'08:45:00' / '08:45' → 当天秒数；解析失败返回 None。"""
+        try:
+            parts = [int(x) for x in str(text).split(":")]
+            while len(parts) < 3:
+                parts.append(0)
+            if len(parts) > 3:
+                return None
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def get_period_countdown(schedule_data: Dict[str, Any],
+                             now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+        """
+        8.0：横条上的"距下课 / 距上课"倒计时与进度。
+
+        返回 None 表示不显示（没课、放学后、或者离下一节超过 1 小时）。
+        否则返回：
+            phase    : "class"（上课中）/ "break"（课间）
+            label    : "距下课" / "距上课"
+            seconds  : 剩余秒数
+            progress : 0~1，当前节/当前课间的进度
+            course   : 当前或下一节的名字
+        """
+        now = now or datetime.now()
+        now_sec = now.hour * 3600 + now.minute * 60 + now.second
+
+        periods = []
+        for item in schedule_data.get("course_time_configs") or []:
+            start = ScheduleManager._clock_to_seconds(item.get("start_time"))
+            end = ScheduleManager._clock_to_seconds(item.get("end_time"))
+            if start is None or end is None or end <= start:
+                continue
+            periods.append({"start": start, "end": end,
+                            "name": item.get("course_name") or "课程"})
+        for item in schedule_data.get("evening_study_configs") or []:
+            start = ScheduleManager._clock_to_seconds(item.get("start_time"))
+            end = ScheduleManager._clock_to_seconds(item.get("end_time"))
+            if start is None or end is None or end <= start:
+                continue
+            periods.append({"start": start, "end": end,
+                            "name": item.get("course_name") or "晚自习"})
+
+        if not periods:
+            return None
+
+        for period in periods:
+            if period["start"] <= now_sec <= period["end"]:
+                duration = max(1, period["end"] - period["start"])
+                return {
+                    "phase": "class",
+                    "label": "距下课",
+                    "seconds": max(0, period["end"] - now_sec),
+                    "progress": min(1.0, max(0.0, (now_sec - period["start"]) / duration)),
+                    "course": period["name"],
+                }
+
+        upcoming = [p for p in periods if p["start"] > now_sec]
+        if not upcoming:
+            return None
+        nxt = min(upcoming, key=lambda p: p["start"])
+        remaining = nxt["start"] - now_sec
+        if remaining > 3600:
+            # 放学后到晚自习、长假这种，一小时以上不显示，避免"80:00"这种奇怪数字
+            return None
+        prev_ends = [p["end"] for p in periods if p["end"] <= now_sec]
+        if prev_ends:
+            break_start = max(prev_ends)
+            span = max(1, nxt["start"] - break_start)
+            progress = min(1.0, max(0.0, (now_sec - break_start) / span))
+        else:
+            progress = 0.0
+        return {
+            "phase": "break",
+            "label": "距上课",
+            "seconds": remaining,
+            "progress": progress,
+            "course": nxt["name"],
+        }
+
+    @staticmethod
     def get_current_course_status(schedule_data: Dict[str, Any],
                                   current_weekday: int,
                                   now: Optional[datetime] = None) -> Dict[str, Any]:

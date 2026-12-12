@@ -24,12 +24,15 @@ static class Program
 {
     const string Repo = "Wei-Wei-Xuan/WwxAutoSchedule";
     const string AppName = "Wwx 自动课表";
-    const string AppVersion = "7.8";
+    const string AppVersion = "8.0";
     const string RegKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WwxAutoSchedule";
 
     static string DefaultDirPath()
     {
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WwxAutoSchedule");
+        // 8.0：与离线安装器一致，装到 ProgramData 并授予 Users Modify，
+        // 否则主程序的静默自动更新没有权限替换安装目录。
+        string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        return Path.Combine(baseDir, "WwxAutoSchedule");
     }
 
     [STAThread]
@@ -65,6 +68,16 @@ static class Program
     public static void Install(string targetDir, IProgress<string> progress)
     {
         Trace("install start, target=" + targetDir);
+        // 记住旧安装位置，装好新位置后再清理（避免两份程序/旧权限目录）
+        string previousDir = null;
+        try
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(RegKey))
+            {
+                if (key != null) previousDir = key.GetValue("InstallLocation") as string;
+            }
+        }
+        catch { }
         Report(progress, "正在获取最新版本信息…");
         Release rel = FetchLatest();
         Trace("latest version=" + rel.Version + " size=" + rel.Size);
@@ -94,6 +107,7 @@ static class Program
 
         WriteUninstaller(targetDir);
         Trace("uninstaller written");
+        GrantUsersModify(targetDir);
         Report(progress, "创建快捷方式…");
         string exe = Path.Combine(targetDir, "main.exe");
         CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), AppName + ".lnk"), exe, targetDir);
@@ -101,6 +115,13 @@ static class Program
 
         Report(progress, "写入卸载信息…");
         WriteRegistry(targetDir);
+
+        // 8.0：装好新位置后清理旧目录（Program Files / 上次自选目录），
+        // 并清掉待安装的旧更新包，避免新装好的程序又被旧包替换。
+        Report(progress, "清理旧版本目录…");
+        RemovePreviousInstall(targetDir, previousDir);
+        ClearPendingUpdate();
+
         Trace("install done");
         Report(progress, "安装完成。");
     }
@@ -339,8 +360,83 @@ static class Program
         throw new IOException("找不到可写的临时目录");
     }
 
-    static void KillRunning(string targetDir)
+    static void GrantUsersModify(string dir)
     {
+        try
+        {
+            var psi = new ProcessStartInfo("icacls.exe",
+                "\"" + dir + "\" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using (var p = Process.Start(psi))
+            {
+                if (p != null) p.WaitForExit(20000);
+            }
+        }
+        catch { }
+    }
+
+    static void RemovePreviousInstall(string targetDir, string previousDir)
+    {
+        string targetFull;
+        try { targetFull = Path.GetFullPath(targetDir).TrimEnd('\\'); }
+        catch { return; }
+
+        var candidates = new List<string>();
+        if (!string.IsNullOrEmpty(previousDir)) candidates.Add(previousDir);
+        try
+        {
+            candidates.Add(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "WwxAutoSchedule"));
+        }
+        catch { }
+
+        foreach (var dir in candidates)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                if (string.Equals(Path.GetFullPath(dir).TrimEnd('\\'), targetFull,
+                                  StringComparison.OrdinalIgnoreCase)) continue;
+                KillRunning(dir);
+                Thread.Sleep(600);
+                for (int i = 0; i < 3; i++)
+                {
+                    try { Directory.Delete(dir, true); break; }
+                    catch { Thread.Sleep(600); }
+                }
+            }
+            catch { }
+        }
+    }
+
+    static void ClearPendingUpdate()
+    {
+        try
+        {
+            string data = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "WwxAutoSchedule", "update");
+            if (!Directory.Exists(data)) return;
+            foreach (var name in new[] { "meta.json", "applied.json", "install_attempts.json",
+                                         "last_failure.json", ".inflight" })
+            {
+                try { File.Delete(Path.Combine(data, name)); } catch { }
+            }
+            foreach (var f in Directory.GetFiles(data, "update_v*.zip*"))
+            {
+                try { File.Delete(f); } catch { }
+            }
+            try { Directory.Delete(Path.Combine(data, "download"), true); } catch { }
+        }
+        catch { }
+    }
+
+    static void KillRunning(string targetDir)    {
         foreach (var p in Process.GetProcessesByName("main"))
         {
             try

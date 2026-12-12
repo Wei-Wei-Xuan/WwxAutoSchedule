@@ -15,12 +15,111 @@ using Microsoft.Win32;
 static class Program
 {
     const string AppName = "Wwx 自动课表";
-    const string AppVersion = "7.8";
+    const string AppVersion = "8.0";
     const string RegKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WwxAutoSchedule";
 
     static string DefaultDirPath()
     {
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WwxAutoSchedule");
+        // 8.0：安装位置从 Program Files 改到 ProgramData。
+        // 原因：自动更新需要"把整个安装目录改名 → 换上新目录"，这要求对**父目录**有写权限；
+        // Program Files 只有管理员能写，普通用户令牌下更新 100% 失败，旧版会因此
+        // 陷入"启动→装→失败→再启动"的死循环。ProgramData 允许 Users 建子目录，
+        // 再显式授予 Modify 权限，普通用户也能完成自更新。
+        string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        return Path.Combine(baseDir, "WwxAutoSchedule");
+    }
+
+    static void KillProcessesUnder(string dir)
+    {
+        foreach (var p in Process.GetProcessesByName("main"))
+        {
+            try
+            {
+                if (p.MainModule != null && p.MainModule.FileName.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
+                    p.Kill();
+            }
+            catch { }
+        }
+    }
+
+    // 重装时清掉"待安装更新"状态：否则新装好的程序第一次启动会把旧包里
+    // 待安装的 update_vX.zip 再装一遍，可能把刚修好的版本又换回旧构建。
+    static void ClearPendingUpdate()
+    {
+        try
+        {
+            string data = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "WwxAutoSchedule", "update");
+            if (!Directory.Exists(data)) return;
+            foreach (var name in new[] { "meta.json", "applied.json", "install_attempts.json",
+                                         "last_failure.json", ".inflight" })
+            {
+                try { File.Delete(Path.Combine(data, name)); } catch { }
+            }
+            foreach (var f in Directory.GetFiles(data, "update_v*.zip*"))
+            {
+                try { File.Delete(f); } catch { }
+            }
+            try { Directory.Delete(Path.Combine(data, "download"), true); } catch { }
+        }
+        catch { }
+    }
+
+    // 让普通用户也能改写安装目录（自动更新要重命名目录 + 写入新文件）
+    static void GrantUsersModify(string dir)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("icacls.exe",
+                "\"" + dir + "\" /grant *S-1-5-32-545:(OI)(CI)M /T /C /Q")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using (var p = Process.Start(psi))
+            {
+                if (p != null) p.WaitForExit(20000);
+            }
+        }
+        catch { }
+    }
+
+    static void RemovePreviousInstall(string targetDir, string previousDir)
+    {
+        string targetFull;
+        try { targetFull = Path.GetFullPath(targetDir).TrimEnd('\\'); }
+        catch { return; }
+
+        var candidates = new System.Collections.Generic.List<string>();
+        if (!string.IsNullOrEmpty(previousDir)) candidates.Add(previousDir);
+        try
+        {
+            candidates.Add(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                "WwxAutoSchedule"));
+        }
+        catch { }
+
+        foreach (var dir in candidates)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                if (string.Equals(Path.GetFullPath(dir).TrimEnd('\\'), targetFull,
+                                  StringComparison.OrdinalIgnoreCase)) continue;
+
+                KillProcessesUnder(dir);
+                Thread.Sleep(600);
+                for (int i = 0; i < 3; i++)
+                {
+                    try { Directory.Delete(dir, true); break; }
+                    catch { Thread.Sleep(600); }
+                }
+            }
+            catch { }
+        }
     }
 
     [STAThread]
@@ -56,18 +155,21 @@ static class Program
     public static void Install(string targetDir, IProgress<string> progress)
     {
         Report(progress, "准备安装目录…");
+        // 先记住旧安装位置（卸载表），装好新位置后再清理旧目录
+        string previousDir = null;
+        try
+        {
+            using (var key = Registry.LocalMachine.OpenSubKey(RegKey))
+            {
+                if (key != null) previousDir = key.GetValue("InstallLocation") as string;
+            }
+        }
+        catch { }
+
         if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
 
         // 关掉正在运行的旧版本（只关目标目录里的）
-        foreach (var p in Process.GetProcessesByName("main"))
-        {
-            try
-            {
-                if (p.MainModule != null && p.MainModule.FileName.StartsWith(targetDir, StringComparison.OrdinalIgnoreCase))
-                    p.Kill();
-            }
-            catch { }
-        }
+        KillProcessesUnder(targetDir);
 
         string self = Assembly.GetExecutingAssembly().Location;
         string tempZip = MakeWorkFile(".wwx_payload_", ".zip");
@@ -87,6 +189,10 @@ static class Program
         Report(progress, "写入卸载程序…");
         WriteUninstaller(targetDir);
 
+        // 关键：授予普通用户 Modify，主程序才能自己完成后续的静默更新
+        Report(progress, "设置自动更新权限…");
+        GrantUsersModify(targetDir);
+
         Report(progress, "创建快捷方式…");
         string exe = Path.Combine(targetDir, "main.exe");
         CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), AppName + ".lnk"), exe, targetDir);
@@ -94,6 +200,12 @@ static class Program
 
         Report(progress, "写入卸载信息…");
         WriteRegistry(targetDir);
+
+        // 新位置装好之后再清旧位置（Program Files / 上次自选目录），
+        // 这样中途失败也不会把用户原来的程序删掉。
+        Report(progress, "清理旧版本目录…");
+        RemovePreviousInstall(targetDir, previousDir);
+        ClearPendingUpdate();
 
         Report(progress, "安装完成。");
     }
@@ -255,7 +367,7 @@ class SetupForm : Form
 
         var title = new Label
         {
-            Text = "Wwx 自动课表  v7.8",
+            Text = "Wwx 自动课表  v8.0",
             Font = new Font("Microsoft YaHei", 14, FontStyle.Bold),
             Location = new Point(20, 18),
             AutoSize = true

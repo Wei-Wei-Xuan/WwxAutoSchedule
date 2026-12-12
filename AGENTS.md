@@ -7,7 +7,9 @@
 
 面向中学班级的 Windows 桌面课表工具。Python 3.11 + PyQt5，约 **21,000 行 / 62 个 py**。
 功能：双模课表（竖版/横条）、四风格壁纸引擎、电源调度、单双周、换课调课、本周两天互换、晚自习/作业窗口、局域网通信、管理员远程管控、全量 ZIP 自动升级、GitHub 静默更新、意见反馈。
-当前版本 **v7.8**（v7.6 的 GitHub 自动更新链路已打通；7.8 完成晚自习/作业、日期校准、换课修复、横版缩放/穿透）。代码是唯一真相，README 与 PPT 部分内容停留在旧版本。
+当前版本 **v8.0**（7.8 完成晚自习/作业、日期校准、换课修复、横版缩放/穿透；
+8.0 完成晚自习自动横版、作业滚动字幕、托盘常驻、去任务栏图标）。代码是唯一真相，
+README 与 PPT 部分内容停留在旧版本。
 
 ## 2. 目录
 
@@ -139,7 +141,32 @@ cd Schedule7.5 && python main.py          # 需要 PyQt5
   10. 横版窗口可调高度/缩放/透明度，支持鼠标穿透（ClassIsland 同思路）+ 托盘恢复。
   11. 自动更新 6h→30min，手动检查更新加固，新增全局异常日志。
   12. 版本 7.8；About HTML 补 7.6/7.7/7.8；更新包/离线安装包重新打。
-* **下一任务**：真机验收 v7.8（晚自习补录、作业窗口、横版穿透、自动关机、自动更新到 7.8）。
+* **本轮完成（v8.0，2026-12-12）**：晚自习横条 + 作业字幕 + 托盘常驻。
+  1. `ScheduleManager.get_evening_span/is_in_evening_study`：晚自习跨度含课间；
+     `ui/evening_switch.py` 不重启进程直接换窗口，2 秒防抖，旧窗口只 hide+停定时器；
+  2. 竖版/白天横条每 5 秒检查晚自习，启动时 `main.py` 也按状态直接建窗口；
+  3. `TopBarWindow(evening_mode=True)`：左时间 / 中滚动作业 / 右设置，无课程按钮；
+     `ui/marquee.py` 自绘循环字幕（悬停暂停、点击配作业、字号/速度可调且立即生效）；
+  4. 空作业显示「点这里配置」；设置窗口第 2 行 + 两个托盘菜单都有「配置今日作业」；
+  5. `ui/tray_utils.py` 用 `WS_EX_TOOLWINDOW` 去掉任务栏图标，竖版/横条都常驻托盘，
+     `setQuitOnLastWindowClosed(False)`；
+  6. 版本 8.0（程序/标题/托盘/安装器/About）；`tests/test_80_evening.py` 10 项 + 回归全绿；
+     详情 `_docs/changes/2026-12-12-晚自习横条与托盘.md`，说明 `_docs/releases/v8.0.md`。
+  7. 当轮按用户要求只打了本地离线安装包（未推送、未做联网包）；第 10 条已补发。
+  8. 补充（同日第二轮）：横条时间右侧「- 距下课/距上课 mm:ss」、上沿 2 px 进度线
+     （`ui/progress_line.py`）；作业字幕颜色可调；「作者及更多」不再自动开浏览器。
+  9. 自动更新死循环修复（同日第三轮）：根因是装在 Program Files 的普通用户无权替换目录，
+     且失败后脚本无条件重启旧版、meta/包不清理；改为安装到 `C:\ProgramData\WwxAutoSchedule`
+     + `icacls` 授予 Users Modify，装前探测目录可写，同版本最多自动装 2 次（失败隔离包并
+     置 `skipped_version`），确认生效后立即清 meta/zip/计数，失败重启带 `--skip-auto-update`。
+     详情 `_docs/changes/2026-12-12-自动更新死循环修复.md`；`tests/test_updater_script.py` 11 项。
+  10. **发布 v8.0 到 GitHub（2026-12-12，用户要求联网安装）**：推 `main`，
+      创建 Release `v8.0`，上传 `update_v8.0.zip` / `latest.json` /
+      `WwxAutoSchedule_Setup_v8.0.exe` / `WwxAutoSchedule_WebSetup_v8.0.exe`。
+      联网安装器每次都读 `releases/latest` 下载最新 `update_v*.zip`，所以以后
+      只需保留同一个 WebSetup 链接；它本身也带 8.0 的 ProgramData + ACL 修复。
+* **下一任务**：真机验收 v8.0（晚自习切换、字幕、托盘、作业入口），
+  以及用联网安装器装一次并验证自动更新链路。
 * **未完成的小需求**：壁纸可视化配置器（独立工具，导出 `style.json`）。
 * **网络注意**：7.6+ 使用同一套 HTTP 协议；更早的 7.5 及以前实时聊天不通，
   发布说明必须写清。`ifaddr` 是可选依赖（MIT），没装也能跑。

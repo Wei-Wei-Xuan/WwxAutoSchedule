@@ -24,6 +24,10 @@ faulthandler.enable()
 
 logger = get_logger(__name__)
 
+# 8.0：更新脚本安装失败后会带这个参数重启旧版本，本次启动不再自动装同一个包，
+# 否则会"启动→安装→失败→再启动"无限循环。
+SKIP_AUTO_UPDATE = "--skip-auto-update" in sys.argv
+
 
 def maybe_run_updater_script():
     """
@@ -254,15 +258,25 @@ def start_main_window(app):
         except Exception as e:
             error(f"启动网络模块失败：{e}", exc_info=True)
 
-        if window_mode == "topbar":
-            main_win = TopBarWindow(schedule_data=schedule_data)
-            logger.debug("[主窗口] 启动横条模式")
+        # 8.0：晚自习时段直接用横版主窗口启动（即使配置里选的是竖版），
+        # 横条中间滚动当天作业；晚自习结束后再自动换回竖版。
+        evening_now = False
+        try:
+            from ui.evening_switch import should_show_evening_bar
+            evening_now = should_show_evening_bar(schedule_data)
+        except Exception as e:
+            logger.warning(f"[主窗口] 判断晚自习时段失败：{e}")
+
+        if window_mode == "topbar" or evening_now:
+            main_win = TopBarWindow(schedule_data=schedule_data, evening_mode=evening_now)
+            logger.debug(f"[主窗口] 启动横条模式（晚自习={evening_now}）")
         else:
             main_win = MainWindow(schedule_data=schedule_data)
             logger.debug("[主窗口] 启动竖版模式")
         main_win.show()
         app._main_window = main_win
         logger.info("[主窗口] 主窗口已显示")
+        QTimer.singleShot(1500, lambda: show_update_failure_notice(app))
         return main_win
     except Exception as e:
         error_msg = str(e)
@@ -283,6 +297,30 @@ def start_main_window(app):
                 restart_application()
         else:
             sys.exit(0)
+
+
+def show_update_failure_notice(app):
+    """上次自动更新失败时，用托盘气泡提示一次（不打断上课）。"""
+    try:
+        from update.updater import Updater
+        notice = Updater().consume_failure_notice()
+        if not notice:
+            return
+        version = notice.get("version") or "?"
+        reason = notice.get("reason") or "未知原因"
+        logger.warning(f"[更新] 上次自动更新 {version} 未完成：{reason}")
+        window = getattr(app, "_main_window", None)
+        tray = getattr(window, "tray_icon", None) if window else None
+        if tray is not None:
+            from PyQt5.QtWidgets import QSystemTrayIcon
+            tray.showMessage(
+                "上次自动更新未完成",
+                f"版本 {version} 安装失败，已继续使用旧版本。\n原因：{reason}\n"
+                f"详情见 %APPDATA%\\WwxAutoSchedule\\update\\updater.log",
+                QSystemTrayIcon.Warning, 12000,
+            )
+    except Exception as e:
+        logger.debug(f"[更新] 显示失败提示失败：{e}")
 
 
 def setup_broadcast_listener(app):
@@ -393,6 +431,9 @@ def main():
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
 
     app = QApplication(sys.argv)
+    # 8.0：主窗口收进托盘后，"最后一个窗口关闭"不能把程序带走，
+    # 否则隐藏主窗口 → 打开设置 → 关闭设置 会直接退出。
+    app.setQuitOnLastWindowClosed(False)
     logger.debug("[主程序] QApplication 创建成功")
 
     # 更新后旧版本目录会留在程序目录旁（更新进程当时还在运行，删不掉）。
@@ -640,6 +681,12 @@ def main():
     class_name = config_mgr.get_class_name()
     is_first_run = not class_name or class_name.strip() == ""
 
+    def schedule_update_check():
+        if SKIP_AUTO_UPDATE:
+            logger.warning("[更新] 本次启动跳过自动更新（上次安装失败，更新脚本要求）")
+            return
+        QTimer.singleShot(3000, check_update_on_startup)
+
     try:
         if is_first_run:
             logger.info("[主程序] 首次运行，启动欢迎向导")
@@ -657,13 +704,13 @@ def main():
                 logger.info("用户取消配置向导，退出程序")
                 sys.exit(0)
             else:
-                QTimer.singleShot(3000, check_update_on_startup)
+                schedule_update_check()
         else:
             logger.debug("[主程序] 非首次运行，直接启动")
             check_and_set_startup()
             app._main_window_created = True
             start_main_window(app)
-            QTimer.singleShot(3000, check_update_on_startup)
+            schedule_update_check()
     except Exception as e:
         logger.error("程序运行中发生未捕获异常", exc_info=True)
         QMessageBox.critical(None, "致命错误", f"程序发生错误：{e}\n请查看日志文件。")

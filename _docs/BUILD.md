@@ -164,9 +164,10 @@ python packaging\make_web_setup.py --version 7.6 ^
 ```
 
 - 编译用 .NET Framework 的 `csc.exe`（脚本里写死路径，Win10/11 自带）；
-- 安装器会写 `Program Files\WwxAutoSchedule`、开始菜单/桌面快捷方式、HKLM 卸载项；
-- **安装/卸载必须在正常用户双击（或管理员）上下文验证**；
-  本工作区命令行启动的进程会被降权，装不了 Program Files（见 `AGENTS.md` 5.1）。
+- 安装器默认写 `C:\ProgramData\WwxAutoSchedule`（8.0 起；为了普通用户能自更新），
+  再 `icacls` 授予 Users Modify，创建开始菜单/桌面快捷方式与 HKLM 卸载项；
+- 安装/卸载必须在正常用户双击（或管理员）上下文验证；
+  本工作区命令行启动的进程会被降权，装不了系统目录（见 `AGENTS.md` 5.1）。
 
 ---
 

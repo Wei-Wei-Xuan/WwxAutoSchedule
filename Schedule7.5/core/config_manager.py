@@ -138,6 +138,10 @@ class ConfigManager:
                 "opacity": 0.90,
                 "hover_opacity": 0.72,
                 "click_through": False,
+                "auto_evening_switch": True,
+                "homework_font_size": 28,
+                "homework_scroll_speed": 70,
+                "homework_text_color": "#FFFFFF",
             },
             "window_geometry": {"width": 0, "height": 0, "x": 0, "y": 0, "word_size": 45},
             "screensaver_config": {

@@ -123,6 +123,25 @@ class HomeworkStore:
     def has_homework(self, d: Optional[date] = None) -> bool:
         return bool(self.get_day(d))
 
+    def build_marquee_text(self, subjects: Optional[List[str]] = None,
+                           d: Optional[date] = None) -> str:
+        """
+        8.0：把当天作业拼成一行字幕（晚自习横条用）。
+        :param subjects: 当天的课程顺序，作业按这个顺序排；没登记作业的科目自动跳过
+        :return: 空字符串表示当天还没配置作业
+        """
+        day = self.get_day(d)
+        if not day:
+            return ""
+        order = [s for s in (subjects or []) if s in day]
+        order += [s for s in day if s not in order]
+        parts = []
+        for subject in order:
+            texts = [t for t in day.get(subject, []) if t]
+            if texts:
+                parts.append(f"{subject}：{'、'.join(texts)}")
+        return "　｜　".join(parts)
+
     # ---------- 常用语 ----------
     def get_phrases(self) -> List[str]:
         return [str(p) for p in self._data.get("phrases", []) if str(p).strip()]

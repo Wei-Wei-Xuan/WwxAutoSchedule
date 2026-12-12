@@ -16,7 +16,7 @@ from datetime import datetime
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QInputDialog, QMessageBox, QApplication, QDesktopWidget,
-    QDialog, QMenu, QAction
+    QDialog, QMenu, QAction, QSystemTrayIcon
 )
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont, QIcon
@@ -26,6 +26,7 @@ from ui.theme_manager import ThemeManager
 from ui.dialogs import (
     SwitchWeekdayDialog, SwapCourseDialog, SwapWithDayDialog, TomorrowScheduleDialog,
 )
+from ui.tray_utils import hide_from_taskbar
 from core.schedule_manager import ScheduleManager
 from core.config_manager import ConfigManager
 from core.wallpaper_engine import WallpaperEngine
@@ -160,6 +161,15 @@ class MainWindow(QMainWindow, BaseWindow):
         # 设置按钮星号刷新定时器
         self._setup_star_timer()
 
+        # 8.0：主窗口只留托盘图标，不留任务栏按钮
+        self._taskbar_hidden = False
+        self._setup_tray_icon()
+
+        # 8.0：到点检查是否进入晚自习，自动换成横版主窗口
+        self._evening_timer = QTimer(self)
+        self._evening_timer.timeout.connect(self._check_evening_enter)
+        self._evening_timer.start(5000)
+
         # 【修复】收到消息时立即更新设置按钮星号
         try:
             from network.network_manager import NetworkManager
@@ -173,7 +183,7 @@ class MainWindow(QMainWindow, BaseWindow):
 
     # ----------------- UI初始化 -----------------
     def _init_module(self):
-        self.setWindowTitle('Wwx 自动课表7.8')
+        self.setWindowTitle('Wwx 自动课表8.0')
         self.setWindowIcon(QIcon(self._get_resource_path('icon.ico')))
         self.setStyleSheet(self.theme_manager.get_background_style())
         self.setWindowOpacity(1.0)
@@ -189,7 +199,7 @@ class MainWindow(QMainWindow, BaseWindow):
         self.title_layout.setContentsMargins(5, 0, 5, 0)
         self.title_layout.setSpacing(5)
 
-        self.title_label = QLabel("Wwx 自动课表7.8")
+        self.title_label = QLabel("Wwx 自动课表8.0")
         self.title_label.setStyleSheet(self.theme_manager.get_title_label_style())
         self.title_layout.addWidget(self.title_label)
 
@@ -198,12 +208,14 @@ class MainWindow(QMainWindow, BaseWindow):
         self.min_btn = QPushButton("—")
         self.min_btn.setFixedSize(25, 25)
         self.min_btn.setStyleSheet(self.theme_manager.get_normal_btn_style())
-        self.min_btn.clicked.connect(self.showMinimized)
+        self.min_btn.setToolTip("隐藏到托盘（托盘图标可恢复）")
+        self.min_btn.clicked.connect(self._hide_to_tray)
         self.title_layout.addWidget(self.min_btn)
 
         self.close_btn = QPushButton("×")
         self.close_btn.setFixedSize(25, 25)
         self.close_btn.setStyleSheet(self.theme_manager.get_normal_btn_style())
+        self.close_btn.setToolTip("隐藏到托盘（托盘菜单可退出程序）")
         self.close_btn.clicked.connect(self.close)
         self.title_layout.addWidget(self.close_btn)
 
@@ -1051,6 +1063,81 @@ class MainWindow(QMainWindow, BaseWindow):
             # 网络模块未就绪时静默失败
             pass
 
+    # ----------------- 托盘 / 任务栏（8.0 新增） -----------------
+    def _setup_tray_icon(self):
+        """主窗口收进托盘：任务栏不留图标，托盘菜单负责显隐/设置/作业。"""
+        try:
+            icon_path = self._get_resource_path("icon.ico")
+            icon = QIcon(icon_path) if os.path.exists(icon_path) else self.windowIcon()
+            self.tray_icon = QSystemTrayIcon(icon, self)
+            self.tray_icon.setToolTip("Wwx 自动课表 8.0（双击显示主窗口）")
+            menu = QMenu()
+            toggle_action = menu.addAction("显示 / 隐藏主窗口")
+            toggle_action.triggered.connect(self._toggle_tray_visibility)
+            menu.addSeparator()
+            homework_action = menu.addAction("📝 配置今日作业")
+            homework_action.triggered.connect(self._open_homework)
+            settings_action = menu.addAction("⚙ 打开设置")
+            settings_action.triggered.connect(self._set)
+            menu.addSeparator()
+            exit_action = menu.addAction("退出课表")
+            exit_action.triggered.connect(self._close_app)
+            self.tray_menu = menu
+            self.tray_icon.setContextMenu(menu)
+            self.tray_icon.activated.connect(self._on_tray_activated)
+            self.tray_icon.show()
+            logger.info("竖版主窗口托盘图标已创建")
+        except Exception as e:
+            logger.warning(f"创建主窗口托盘图标失败：{e}")
+
+    def _toggle_tray_visibility(self):
+        try:
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self.showNormal()
+                self.show()
+                self.raise_()
+                self.activateWindow()
+        except Exception as e:
+            logger.debug(f"托盘显隐失败：{e}")
+
+    def _on_tray_activated(self, reason):
+        if reason == QSystemTrayIcon.DoubleClick:
+            self._toggle_tray_visibility()
+
+    def _hide_to_tray(self):
+        self.hide()
+        if getattr(self, "_tray_hinted", False):
+            return
+        self._tray_hinted = True
+        try:
+            self.tray_icon.showMessage(
+                "Wwx 自动课表", "已最小化到托盘，双击托盘图标可恢复。",
+                QSystemTrayIcon.Information, 2000
+            )
+        except Exception:
+            pass
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 8.0：任务栏里不再留图标，只保留托盘
+        if not getattr(self, "_taskbar_hidden", False):
+            self._taskbar_hidden = hide_from_taskbar(self)
+
+    # ----------------- 晚自习自动切横版（8.0 新增） -----------------
+    def _check_evening_enter(self):
+        try:
+            from ui.evening_switch import should_show_evening_bar, switch_to_evening_bar
+            if not should_show_evening_bar(self.schedule_data):
+                return
+            logger.info("检测到晚自习时段，准备切换为横版主窗口")
+            new_window = switch_to_evening_bar(self)
+            if new_window is not None:
+                self._evening_timer.stop()
+        except Exception as e:
+            logger.error(f"晚自习自动切换失败：{e}", exc_info=True)
+
     # ----------------- 壁纸文字生成（核心逻辑） -----------------
     def _get_wallpaper_text(self) -> str:
         try:
@@ -1250,11 +1337,10 @@ class MainWindow(QMainWindow, BaseWindow):
 
     # ----------------- 关闭事件 -----------------
     def closeEvent(self, event):
+        # 8.0：任务栏图标已去掉，× 与 — 都收进托盘，托盘菜单里才能真正退出
         event.ignore()
-        self.showMinimized()
-        if hasattr(self, 'power_scheduler'):
-            self.power_scheduler.stop()
+        self._hide_to_tray()
         if self._shutdown_dialog:
             self._shutdown_dialog.reject()
             self._shutdown_dialog = None
-        logger.info("竖版主窗口已关闭（最小化到托盘）")
+        logger.info("竖版主窗口已隐藏到托盘")

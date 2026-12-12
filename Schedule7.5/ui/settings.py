@@ -15,10 +15,10 @@ from PyQt5.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QPushButton, QLabel,
     QInputDialog, QMessageBox, QApplication, QDesktopWidget, QFileDialog,
     QWidget, QCheckBox, QSpinBox, QDoubleSpinBox, QSlider, QComboBox,
-    QDateEdit, QScrollArea
+    QDateEdit, QScrollArea, QColorDialog
 )
 from PyQt5.QtCore import Qt, pyqtSignal, QDate, QTimer, QUrl
-from PyQt5.QtGui import QDesktopServices, QFont, QIcon
+from PyQt5.QtGui import QDesktopServices, QFont, QIcon, QColor
 
 from ui.base_window import BaseWindow
 from ui.idle_autoclose import IdleAutoClose
@@ -89,7 +89,8 @@ class SettingsWindow(QDialog, BaseWindow):
 
         screen_rect = QDesktopWidget().availableGeometry()
         init_width = int(screen_rect.width() * 0.4)
-        init_height = int(screen_rect.height() * 0.5)
+        # 8.0：多了一行「配置今日作业」，768p 屏幕上按 50% 高度会挤，改成 62% 并给下限
+        init_height = max(int(screen_rect.height() * 0.62), 560)
         self.resize(init_width, init_height)
 
         self.setStyleSheet(f"""
@@ -157,37 +158,43 @@ class SettingsWindow(QDialog, BaseWindow):
         self.theme_btn.clicked.connect(self._open_theme_preferences)
         self.buttons_layout.addWidget(self.theme_btn, 1, 1)
 
-        # 行2: 壁纸管理 和 倒计时
+        # 行2: 配置今日作业（8.0：课程按钮去掉后，这里是唯一稳定的作业入口）
+        self.homework_btn = QPushButton("📝 配置今日作业")
+        self.homework_btn.setToolTip("登记/修改今天的作业，晚自习横条会滚动显示")
+        self.homework_btn.clicked.connect(self._open_homework)
+        self.buttons_layout.addWidget(self.homework_btn, 2, 0, 1, 2)
+
+        # 行3: 壁纸管理 和 倒计时
         self.wallpaper_btn = QPushButton("🖼️ 壁纸管理")
         self.wallpaper_btn.clicked.connect(self._open_wallpaper_manager)
-        self.buttons_layout.addWidget(self.wallpaper_btn, 2, 0)
+        self.buttons_layout.addWidget(self.wallpaper_btn, 3, 0)
 
         self.reserve_btn3 = QPushButton("⏳ 倒计时工具")
         self.reserve_btn3.clicked.connect(self._reserve_func3)
-        self.buttons_layout.addWidget(self.reserve_btn3, 2, 1)
+        self.buttons_layout.addWidget(self.reserve_btn3, 3, 1)
 
-        # 行3: 简易计算器 和 自动开关机
+        # 行4: 简易计算器 和 自动开关机
         self.reserve_btn4 = QPushButton("🧮 简易计算器")
         self.reserve_btn4.clicked.connect(self._reserve_func4)
-        self.buttons_layout.addWidget(self.reserve_btn4, 3, 0)
+        self.buttons_layout.addWidget(self.reserve_btn4, 4, 0)
 
         self.power_btn = QPushButton("⚙ 自动关机设置")
         self.power_btn.clicked.connect(self._open_power_schedule)
-        self.buttons_layout.addWidget(self.power_btn, 3, 1)
+        self.buttons_layout.addWidget(self.power_btn, 4, 1)
 
-        # 行4: 切换窗口模式 和 意见反馈
+        # 行5: 切换窗口模式 和 意见反馈
         self.mode_btn = QPushButton("🔄 切换窗口模式")
         self.mode_btn.clicked.connect(self._toggle_window_mode)
-        self.buttons_layout.addWidget(self.mode_btn, 4, 0)
+        self.buttons_layout.addWidget(self.mode_btn, 5, 0)
 
         self.feedback_btn = QPushButton("💬 意见反馈")
         self.feedback_btn.clicked.connect(self._open_feedback)
-        self.buttons_layout.addWidget(self.feedback_btn, 4, 1)
+        self.buttons_layout.addWidget(self.feedback_btn, 5, 1)
 
-        # 行5: 横版窗口设置（缩放 / 透明度 / 鼠标穿透）
+        # 行6: 横版窗口设置（缩放 / 透明度 / 鼠标穿透 / 作业字幕）
         self.topbar_btn = QPushButton("🖥️ 横版窗口设置")
         self.topbar_btn.clicked.connect(self._open_topbar_settings)
-        self.buttons_layout.addWidget(self.topbar_btn, 5, 0, 1, 2)
+        self.buttons_layout.addWidget(self.topbar_btn, 6, 0, 1, 2)
         # 初始更新样式
         self._update_feedback_button_style()
 
@@ -245,9 +252,8 @@ class SettingsWindow(QDialog, BaseWindow):
 
     def _show_author_window(self):
         try:
-            # 7.8.1：恢复“点作者及更多 → 打开 About 开发历程”的行为；
-            # 更新/校时窗口继续保留。
-            self._open_about_html()
+            # 8.0：作者窗口里已有「📖 打开 About（开发历程）」按钮，
+            # 点「作者及更多」时不再自动弹浏览器。
             author_win = QDialog(self)
             author_win.setWindowTitle("作者信息")
             author_win.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
@@ -468,6 +474,15 @@ class SettingsWindow(QDialog, BaseWindow):
             logger.error(f"打开壁纸管理失败: {e}", exc_info=True)
             QMessageBox.critical(self, "错误", f"打开壁纸管理失败：{e}")
 
+    def _open_homework(self):
+        """8.0：设置里的「配置今日作业」入口。"""
+        try:
+            from ui.homework_window import open_homework_window
+            open_homework_window(self.tkRun, owner=self)
+        except Exception as e:
+            logger.error(f"打开作业窗口失败: {e}", exc_info=True)
+            QMessageBox.warning(self, "打开失败", f"无法打开作业窗口：{e}")
+
     def _open_topbar_settings(self):
         try:
             dialog = TopBarSettingsDialog(self)
@@ -508,10 +523,13 @@ class SettingsWindow(QDialog, BaseWindow):
     def _toggle_window_mode(self):
         try:
             from hardware.system_utils import restart_application
+            from ui.evening_switch import mark_manual_window_mode
             config_mgr = ConfigManager()
             current = config_mgr.get_window_mode()
             new_mode = "topbar" if current == "vertical" else "vertical"
             config_mgr.set_window_mode(new_mode)
+            # 8.0：手动选过模式，今天就不再被晚自习自动切换覆盖
+            mark_manual_window_mode()
             logger.info(f"切换窗口模式至：{new_mode}")
             restart_application()
         except Exception as e:
@@ -657,7 +675,7 @@ class TopBarSettingsDialog(QDialog, BaseWindow):
         self.setModal(True)
         self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint | Qt.Dialog)
         self.setWindowTitle("横版窗口设置")
-        self.setFixedSize(560, 520)
+        self.setFixedSize(600, 700)
         self.setStyleSheet(f"""
             QDialog {{ background-color: {self.theme_manager.get_background_color()}; }}
             QLabel {{ color: {self.theme_manager.get_text_color()}; font-size: 14px; }}
@@ -671,6 +689,7 @@ class TopBarSettingsDialog(QDialog, BaseWindow):
         """)
 
         self.cfg = ConfigManager().get_topbar_config()
+        self._homework_color = str(self.cfg.get("homework_text_color", "#FFFFFF"))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(14)
@@ -679,7 +698,7 @@ class TopBarSettingsDialog(QDialog, BaseWindow):
         title.setStyleSheet("font-size: 20px; font-weight: bold;")
         layout.addWidget(title)
         hint = QLabel(
-            "调整后重启程序生效（横条窗口在启动时按这些参数创建）。\n"
+            "高度/缩放/透明度在重启后生效；作业字幕的字号和速度保存后立即生效。\n"
             "「鼠标穿透」会让横条完全不抢点击，开启后请用托盘图标关闭。"
         )
         hint.setWordWrap(True)
@@ -736,9 +755,58 @@ class TopBarSettingsDialog(QDialog, BaseWindow):
         self.click_through_check.setStyleSheet("font-size: 14px;")
         layout.addWidget(self.click_through_check)
 
+        # ---- 8.0：晚自习作业字幕 ----
+        sep = QLabel("🌙 晚自习作业字幕")
+        sep.setStyleSheet("font-size: 16px; font-weight: bold; padding-top: 6px;")
+        layout.addWidget(sep)
+
+        row4 = QHBoxLayout()
+        row4.addWidget(QLabel("字幕字号："))
+        self.homework_font_spin = QSpinBox()
+        self.homework_font_spin.setRange(14, 72)
+        self.homework_font_spin.setSingleStep(2)
+        self.homework_font_spin.setSuffix(" pt")
+        self.homework_font_spin.setValue(int(self.cfg.get("homework_font_size", 28)))
+        self.homework_font_spin.setMinimumHeight(38)
+        row4.addWidget(self.homework_font_spin)
+
+        row4.addSpacing(18)
+        row4.addWidget(QLabel("颜色："))
+        self.homework_color_btn = QPushButton("")
+        self.homework_color_btn.setFixedSize(58, 32)
+        self.homework_color_btn.setToolTip("点击选择作业字幕颜色")
+        self.homework_color_btn.clicked.connect(self._pick_homework_color)
+        row4.addWidget(self.homework_color_btn)
+        self.homework_color_value = QLabel(self._homework_color.upper())
+        self.homework_color_value.setStyleSheet("font-size: 12px; color: #7F8C8D;")
+        row4.addWidget(self.homework_color_value)
+        row4.addStretch()
+        layout.addLayout(row4)
+        self._update_homework_color_btn()
+
+        row5 = QHBoxLayout()
+        row5.addWidget(QLabel("滚动速度："))
+        self.homework_speed_slider = QSlider(Qt.Horizontal)
+        self.homework_speed_slider.setRange(0, 200)
+        self.homework_speed_slider.setValue(int(self.cfg.get("homework_scroll_speed", 70)))
+        self.homework_speed_slider.setMinimumHeight(36)
+        row5.addWidget(self.homework_speed_slider, stretch=1)
+        self.homework_speed_label = QLabel(f"{self.homework_speed_slider.value()} 像素/秒")
+        self.homework_speed_label.setFixedWidth(100)
+        row5.addWidget(self.homework_speed_label)
+        layout.addLayout(row5)
+        self.homework_speed_slider.valueChanged.connect(
+            lambda v: self.homework_speed_label.setText("不滚动" if v == 0 else f"{v} 像素/秒")
+        )
+
+        self.auto_evening_check = QCheckBox("晚自习时段自动切换成横版主窗口")
+        self.auto_evening_check.setChecked(bool(self.cfg.get("auto_evening_switch", True)))
+        self.auto_evening_check.setStyleSheet("font-size: 14px;")
+        layout.addWidget(self.auto_evening_check)
+
         legend = QLabel(
-            "💡 ClassIsland 的横条也是用 Windows 的 WS_EX_LAYERED + WS_EX_TRANSPARENT\n"
-            "实现鼠标穿透，并在鼠标移入时自动降低不透明度。我们按同样思路实现。"
+            "💡 晚自习横条的排版是「左时间 / 中作业 / 右设置」；\n"
+            "　 作业没登记时中间会提示“点这里配置”，点一下就能填。"
         )
         legend.setWordWrap(True)
         legend.setStyleSheet("font-size: 12px; color: #7F8C8D; padding-top: 8px;")
@@ -756,6 +824,37 @@ class TopBarSettingsDialog(QDialog, BaseWindow):
         btns.addWidget(save)
         layout.addLayout(btns)
 
+    def _update_homework_color_btn(self):
+        """把颜色按钮画成当前选中的颜色。"""
+        try:
+            color = self._homework_color or "#FFFFFF"
+            self.homework_color_btn.setStyleSheet(
+                f"QPushButton{{background:{color};border:1px solid #BCC3CD;border-radius:5px;}}"
+                f"QPushButton:hover{{border:2px solid #4A90D9;}}"
+            )
+            if hasattr(self, "homework_color_value"):
+                self.homework_color_value.setText(color.upper())
+        except Exception as e:
+            logger.debug(f"更新颜色按钮失败：{e}")
+
+    def _pick_homework_color(self):
+        color = QColorDialog.getColor(
+            QColor(self._homework_color or "#FFFFFF"), self, "选择作业字幕颜色"
+        )
+        if color.isValid():
+            self._homework_color = color.name()
+            self._update_homework_color_btn()
+
+    def _apply_live(self):
+        """把字号/速度/自动切换立刻应用到当前横条窗口（不用重启）。"""
+        try:
+            app = QApplication.instance()
+            window = getattr(app, "_main_window", None) if app else None
+            if window is not None and hasattr(window, "apply_homework_display"):
+                window.apply_homework_display()
+        except Exception as e:
+            logger.warning(f"立即应用横条设置失败：{e}")
+
     def _save(self):
         try:
             ConfigManager().set_topbar_config(
@@ -763,10 +862,17 @@ class TopBarSettingsDialog(QDialog, BaseWindow):
                 scale=float(self.scale_spin.value()),
                 opacity=float(self.opacity_slider.value()) / 100.0,
                 click_through=bool(self.click_through_check.isChecked()),
+                homework_font_size=int(self.homework_font_spin.value()),
+                homework_scroll_speed=int(self.homework_speed_slider.value()),
+                homework_text_color=str(self._homework_color or "#FFFFFF"),
+                auto_evening_switch=bool(self.auto_evening_check.isChecked()),
             )
+            self._apply_live()
             if QMessageBox.question(
-                self, "保存成功", "横版窗口设置已保存。现在重启程序让它生效吗？",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+                self, "保存成功",
+                "设置已保存，作业字幕已立即生效。\n\n"
+                "横条高度/缩放/透明度需要重启程序才生效，现在重启吗？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
             ) == QMessageBox.Yes:
                 from hardware.system_utils import restart_application
                 restart_application()

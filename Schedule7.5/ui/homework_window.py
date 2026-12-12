@@ -35,13 +35,7 @@ WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"
 
 def _courses_for_date(schedule_data, target_date: date):
     """返回某天的课程列表（去掉 上午/下午/空），按课表顺序。"""
-    weekday = target_date.isocalendar()[2]
-    is_even = ScheduleManager.calc_is_even_week(schedule_data, target_date)
-    key = "class_dir_even" if is_even else "class_dir"
-    day_list = (schedule_data.get(key) or {}).get(str(weekday)) or []
-    if not day_list and is_even:
-        day_list = (schedule_data.get("class_dir") or {}).get(str(weekday)) or []
-    return [c for c in day_list if c and c not in ("上午", "下午")]
+    return ScheduleManager.get_day_courses(schedule_data, target_date)
 
 
 def _today_courses(schedule_data):

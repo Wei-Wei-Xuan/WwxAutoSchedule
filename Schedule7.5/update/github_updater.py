@@ -417,6 +417,16 @@ class GitHubUpdater(QObject):
                 self._schedule_normal()
                 return
 
+        # 安装目录不可写（Program Files 下的普通用户）：先别下 117 MB，
+        # 下了也装不进去，只会让下次启动再失败一次。
+        if not self.updater.install_dir_writable():
+            msg = ("自动更新无法写入程序目录（可能装在 Program Files）。"
+                   "请运行新版安装包重新安装一次，8.0 起会装到可自动更新的位置。")
+            logger.error(f"[GitHub] {msg}")
+            self.failed.emit(msg)
+            self._schedule_normal()
+            return
+
         self._start_download(release)
 
     # ---------- 下载 ----------
